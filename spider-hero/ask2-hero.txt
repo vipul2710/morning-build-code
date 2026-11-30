@@ -1,0 +1,15 @@
+Extend the Blender scene in this folder into a web-swinging hero shot. Keep city.py working as it is; write swing.py (it may import or copy from city.py) so that `blender -b --python swing.py -- --stills` renders 4 portrait stills (1080x1920) to ./swing_stills/ and `-- --anim` renders a 12-second, 30 fps move to ./swing_frames/. Blender 5.3 at "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe", no dedicated GPU, so EEVEE. ONLY code: no downloaded models, textures or HDRIs.
+
+The hero (build it from code: sculpted body from subdivided primitives or metaballs, with an armature and keyframed poses):
+- An athletic masked hero in a full-body suit in a red and dark-blue colour scheme, with a full face mask.
+- It must be our OWN design, not a copy of any existing character: no spider emblem, no web-line pattern on the suit, no large white teardrop eye lenses, no existing character's name. Give it its own details instead: angular panel lines, a small original chest emblem (e.g. a stylised comet), narrow glowing amber eye slits, silver wrist launchers.
+- Believable proportions and poses: a mid-swing pose with one arm up on the line, legs tucked, body leaning into the arc; a release pose; a flip.
+
+The swing (the shot people should say "no way" to):
+- 0-3 s golden hour: the camera falls with the hero off a tower top, a web line shoots out and catches a tower (a thin glowing white line drawn as a curve or thin tube), the hero swings low over the palm boulevard, the red car from city.py driving below.
+- 3-7 s: two more swings between the glass towers, camera orbiting around the hero at the bottom of the arc, strong motion blur, wind streaks, reflections of the hero sliding across the curtain-wall glass.
+- 7-10 s: sun sets into night during a high release and flip above the boulevard; neon and the police chase visible far below.
+- 10-12 s: the hero lands crouched on a rooftop ledge, night skyline over the bay behind.
+Stills: 1) mid-swing at golden hour over the boulevard, hero large in frame; 2) orbit shot at the bottom of a swing with glass reflections; 3) release-and-flip at dusk with the city below; 4) crouched on the rooftop at night with the skyline.
+Look: physical sky, AgX view, depth of field, motion blur, the same procedural materials as city.py; the suit gets a fabric material with a subtle weave from procedural noise and slight sheen.
+Run it yourself with --stills, look at the images, fix anything broken (floating limbs, intersecting geometry, dark or washed-out frames), and report the render time per still.
