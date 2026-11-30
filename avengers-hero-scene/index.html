@@ -1,0 +1,1114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DUSKFALL — Fan Made by AI</title>
+<style>
+  html,body{margin:0;height:100%;background:#000;overflow:hidden}
+  #stage{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);overflow:hidden;background:#000;container-type:size}
+  canvas{display:block;width:100%;height:100%}
+  .ui{position:absolute;inset:0;pointer-events:none;font-family:Impact,Haettenschweiler,"Arial Narrow Bold","Franklin Gothic Bold",sans-serif;text-transform:uppercase}
+  #cap{display:flex;align-items:flex-end;justify-content:center;padding-bottom:13cqh;box-sizing:border-box;
+       color:#f6efe6;font-size:6cqw;letter-spacing:.3em;text-indent:.3em;text-shadow:0 .3cqw .9cqw #000,0 0 .6cqw #000;opacity:0}
+  #title{display:flex;flex-direction:column;align-items:center;justify-content:center;opacity:0;
+         background:radial-gradient(ellipse 70% 38% at 50% 50%,rgba(40,255,130,.09),rgba(255,120,40,.03) 55%,transparent 75%)}
+  #title .in{display:flex;flex-direction:column;align-items:center;transform:scale(var(--s,1))}
+  #title h1{margin:0;display:flex;flex-direction:column;align-items:center;line-height:.98;font-weight:400;
+            font-size:17cqw;letter-spacing:var(--ls,.06em);text-indent:var(--ls,.06em);
+            background:linear-gradient(180deg,#ffffff 0%,#e9f1ee 34%,#8a9a93 52%,#f3fff8 60%,#5d6f66 100%);
+            -webkit-background-clip:text;background-clip:text;color:transparent;
+            filter:drop-shadow(0 0 1cqw rgba(70,255,150,.3)) drop-shadow(0 .6cqw .4cqw rgba(0,0,0,.9))}
+  #title h1 span:last-child{font-size:23cqw}
+  #title .pre,#title .post{color:#b9c9c0;font-family:"Arial Narrow",Arial,sans-serif;font-weight:700;font-size:2.9cqw;letter-spacing:.62em;text-indent:.62em}
+  #title .pre{margin-bottom:4cqw}
+  #title .post{margin-top:3.4cqw;color:#7f9087}
+  #title .rule{width:62cqw;height:.35cqw;margin-top:4.2cqw;background:linear-gradient(90deg,transparent,#5dffa6,#fff,#5dffa6,transparent)}
+  #load{display:flex;align-items:center;justify-content:center;color:#77857d;font-family:Arial,sans-serif;font-size:3.2cqw;letter-spacing:.5em;text-align:center;line-height:2}
+</style>
+<script type="importmap">
+{"imports":{
+  "three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+}}
+</script>
+</head>
+<body>
+<div id="stage">
+  <canvas id="c"></canvas>
+  <div id="cap" class="ui"></div>
+  <div id="title" class="ui"><div class="in">
+    <div class="pre">An original scene</div>
+    <h1><span>Fan Made</span><span>By AI</span></h1>
+    <div class="rule"></div>
+    <div class="post">No studio · No actors · Just code</div>
+  </div></div>
+  <div id="load" class="ui">Loading</div>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+/* ───────────── helpers ───────────── */
+const V3 = THREE.Vector3, DUR = 12;
+const sat = x => Math.min(1, Math.max(0, x));
+const lerp = (a, b, u) => a + (b - a) * u;
+const smooth = (a, b, x) => { const u = sat((x - a) / (b - a)); return u * u * (3 - 2 * u); };
+const bump = (a, b, c, d, x) => smooth(a, b, x) * (1 - smooth(c, d, x));
+const ease = u => { u = sat(u); return u * u * (3 - 2 * u); };
+const v3 = (x, y, z) => new V3(x, y, z);
+function rng(seed) { return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+const R = rng(20261128);
+const params = new URLSearchParams(location.search);
+const _ft = params.has('t') ? parseFloat(params.get('t')) : NaN;
+const FIXED_T = Number.isFinite(_ft) ? ((_ft % DUR) + DUR) % DUR : null;
+
+/* ───────────── the cut (seconds) ─────────────
+   0.0  hero line-up        2.3  close-up on the mask     3.9  low-angle charge
+   5.8  beam hits shield    7.5  the punch (lands 8.12)   9.1  end card            */
+const T_LINE = 2.3, T_MASK = 3.9, T_CHARGE = 5.8, T_SHIELD = 7.5, T_END = 9.1;
+const T_GO = 3.5, T_FIRE = 6.15, T_BLOCK = 6.25, T_HIT = 8.12, HOLD = 0.10, SLOW = 0.4;
+// action clock: runs normally, freezes for a beat when the punch lands, then plays on in slow motion
+const warp = t => t < T_HIT ? t : t < T_HIT + HOLD ? T_HIT : T_HIT + (t - T_HIT - HOLD) * SLOW;
+
+/* ───────────── renderer / stage ───────────── */
+const stage = document.getElementById('stage');
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.0;
+
+const scene = new THREE.Scene();
+scene.fog = new THREE.FogExp2(0x1c1a26, 0.008);            // thin, dark: depth without the milky veil
+const camera = new THREE.PerspectiveCamera(50, 9 / 16, 0.1, 1500);
+
+// small studio reflection map, used only on the metal pieces so they read as metal
+let ENV = null;
+try { const pm = new THREE.PMREMGenerator(renderer); ENV = pm.fromScene(new RoomEnvironment(renderer), 0.04).texture; pm.dispose(); }
+catch (e) { console.warn('reflection map skipped', e); }
+
+const rt = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 4 });
+const composer = new EffectComposer(renderer, rt);
+composer.addPass(new RenderPass(scene, camera));
+// bloom only catches true light sources (eyes, beam, visors): low strength, tight radius, high threshold
+const bloom = new UnrealBloomPass(new THREE.Vector2(540, 960), 0.2, 0.2, 1.5);
+composer.addPass(bloom);
+composer.addPass(new OutputPass());
+const finalPass = new ShaderPass({
+  uniforms: { tDiffuse: { value: null }, uTime: { value: 0 }, uFlash: { value: 0 }, uFade: { value: 1 } },
+  vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
+  fragmentShader: `
+    uniform sampler2D tDiffuse; uniform float uTime,uFlash,uFade; varying vec2 vUv;
+    float hash(vec2 p){ return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453); }
+    void main(){
+      vec2 c=vUv-0.5; float r2=dot(c,c);
+      vec3 col=texture2D(tDiffuse,vUv).rgb;
+      float l=dot(col,vec3(0.299,0.587,0.114));
+      col=mix(vec3(l),col,1.15);
+      col=(col-0.5)*1.07+0.5;
+      col*=mix(1.0,0.74,smoothstep(0.16,0.62,r2));
+      col+=(hash(vUv*vec2(1080.0,1920.0)+fract(uTime)*71.0)-0.5)*0.014;
+      col*=uFade;
+      col+=vec3(1.0,0.93,0.80)*uFlash;
+      gl_FragColor=vec4(max(col,0.0),1.0);
+    }`
+});
+composer.addPass(finalPass);
+
+function resize() {
+  const w = Math.floor(Math.min(innerWidth, innerHeight * 9 / 16)), h = Math.floor(w * 16 / 9);
+  stage.style.width = w + 'px'; stage.style.height = h + 'px';
+  const pr = Math.min(devicePixelRatio || 1, 2);
+  renderer.setPixelRatio(pr); renderer.setSize(w, h, false);
+  composer.setPixelRatio(pr); composer.setSize(w, h);
+}
+addEventListener('resize', resize); resize();
+
+/* ───────────── sky (dusk glow on the horizon, no sun disc, no glare) ───────────── */
+const SUN_DIR = v3(0.05, 0.11, -1).normalize();
+const sky = new THREE.Mesh(new THREE.SphereGeometry(600, 32, 20), new THREE.ShaderMaterial({
+  side: THREE.BackSide, depthWrite: false, fog: false,
+  uniforms: { uSun: { value: SUN_DIR }, uTime: { value: 0 } },
+  vertexShader: `varying vec3 vDir; void main(){ vDir=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
+  fragmentShader: `
+    varying vec3 vDir; uniform vec3 uSun; uniform float uTime;
+    float hash(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
+    float noise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
+      return mix(mix(hash(i),hash(i+vec2(1,0)),f.x), mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x), f.y); }
+    float fbm(vec2 p){ float a=0.5,s=0.0; for(int i=0;i<5;i++){ s+=a*noise(p); p=p*2.03+7.1; a*=0.5; } return s; }
+    void main(){
+      vec3 d=normalize(vDir); float h=max(d.y,0.0);
+      float sd=max(dot(d,uSun),0.0);
+      float az=max(dot(normalize(vec3(d.x,0.0,d.z)),normalize(vec3(uSun.x,0.0,uSun.z))),0.0);
+      vec3 hor=mix(vec3(0.10,0.09,0.17),vec3(0.92,0.38,0.13),pow(az,3.0));
+      vec3 mid=mix(vec3(0.06,0.07,0.16),vec3(0.34,0.13,0.21),pow(az,2.0));
+      vec3 zen=vec3(0.015,0.022,0.06);
+      vec3 col=mix(hor,mid,smoothstep(0.0,0.20,h)); col=mix(col,zen,smoothstep(0.14,0.75,h));
+      vec2 cuv=d.xz/(h+0.14);
+      float c=fbm(cuv*vec2(0.55,1.7)+vec2(uTime*0.012,3.0));
+      c=smoothstep(0.46,0.82,c)*smoothstep(0.015,0.22,h);
+      vec3 ccol=mix(vec3(0.04,0.035,0.07),vec3(0.85,0.34,0.15),pow(sd,5.0)*0.8+0.04);
+      col=mix(col,ccol,c*0.85);
+      col=mix(col,vec3(0.05,0.035,0.05),1.0-smoothstep(-0.04,0.0,d.y));
+      gl_FragColor=vec4(col,1.0);
+    }`
+}));
+sky.renderOrder = -10; sky.frustumCulled = false; scene.add(sky);
+
+/* ───────────── lights: warm key on the heroes' faces, cool fill from the other side,
+   a soft light that rides with the camera so nobody ever falls into black ───────────── */
+scene.add(new THREE.HemisphereLight(0x93a4d8, 0x4a3a34, 2.0));
+const sun = new THREE.DirectionalLight(0xffc79c, 3.0);
+sun.target.position.set(0, 0, -1);
+sun.position.copy(sun.target.position).addScaledVector(v3(-0.5, 0.58, -0.66).normalize(), 60);
+sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -19, right: 19, top: 19, bottom: -19, near: 1, far: 140 });
+sun.shadow.camera.updateProjectionMatrix(); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.04;
+scene.add(sun, sun.target);
+const fill = new THREE.DirectionalLight(0xc6d6ff, 1.9); fill.position.set(14, 12, 20); scene.add(fill);
+const camLight = new THREE.DirectionalLight(0xfff4e6, 0.9); scene.add(camLight, camLight.target);
+const villainLight = new THREE.PointLight(0x3dff86, 3.0, 7, 2); scene.add(villainLight);
+const beamLight = new THREE.PointLight(0x7dffb0, 0, 6, 2); scene.add(beamLight);
+const hitLight = new THREE.PointLight(0xffd9a0, 0, 7, 2); scene.add(hitLight);
+const FIRES = [v3(4.2, 0.8, -13), v3(-4.1, 0.9, 16)];
+const fireLights = FIRES.map(p => { const l = new THREE.PointLight(0xff6a1e, 7, 16, 2); l.position.copy(p).y += 0.7; scene.add(l); return l; });
+
+/* ───────────── ruined street ───────────── */
+function canvasTex(size, draw) {
+  const c = document.createElement('canvas'); c.width = c.height = size; draw(c.getContext('2d'), size);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; return t;
+}
+const roadTex = canvasTex(1024, (g, S) => {
+  g.fillStyle = '#29282c'; g.fillRect(0, 0, S, S);
+  for (let i = 0; i < 9000; i++) { const v = 30 + R() * 40 | 0; g.fillStyle = `rgba(${v},${v},${v + 4},${0.25 + R() * 0.4})`; g.fillRect(R() * S, R() * S, 1 + R() * 2.5, 1 + R() * 2.5); }
+  for (let i = 0; i < 26; i++) { const x = R() * S, y = R() * S, r = 40 + R() * 150; const gr = g.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0, `rgba(8,7,9,${0.25 + R() * 0.4})`); gr.addColorStop(1, 'rgba(8,7,9,0)'); g.fillStyle = gr; g.fillRect(x - r, y - r, 2 * r, 2 * r); }
+  g.fillStyle = 'rgba(214,176,70,0.55)'; g.fillRect(S / 2 - 7, 90, 14, 330); g.fillRect(S / 2 - 7, 610, 14, 300);
+  g.fillStyle = 'rgba(205,205,205,0.28)'; g.fillRect(96, 0, 9, S); g.fillRect(S - 105, 0, 9, S);
+  g.lineCap = 'round';
+  for (let i = 0; i < 46; i++) { let x = R() * S, y = R() * S, a = R() * 6.28; g.strokeStyle = `rgba(4,4,5,${0.6 + R() * 0.4})`; g.lineWidth = 0.8 + R() * 2.6; g.beginPath(); g.moveTo(x, y); const n = 6 + R() * 16; for (let k = 0; k < n; k++) { a += (R() - 0.5) * 1.3; x += Math.cos(a) * (8 + R() * 22); y += Math.sin(a) * (8 + R() * 22); g.lineTo(x, y); } g.stroke(); }
+});
+roadTex.repeat.set(1, 13);
+const road = new THREE.Mesh(new THREE.PlaneGeometry(14, 182), new THREE.MeshStandardMaterial({ map: roadTex, roughness: 0.95, metalness: 0 }));
+road.rotation.x = -Math.PI / 2; road.position.z = -20; road.receiveShadow = true; scene.add(road);
+const baseGround = new THREE.Mesh(new THREE.PlaneGeometry(900, 900), new THREE.MeshStandardMaterial({ color: 0x17151a, roughness: 1 }));
+baseGround.rotation.x = -Math.PI / 2; baseGround.position.y = -0.03; scene.add(baseGround);
+const concrete = new THREE.MeshStandardMaterial({ color: 0x3b383d, roughness: 0.95, flatShading: true });
+const darkMetal = new THREE.MeshStandardMaterial({ color: 0x191617, roughness: 0.7, metalness: 0.4 });
+for (const s of [-1, 1]) { const sw = new THREE.Mesh(new THREE.BoxGeometry(3, 0.2, 182), concrete); sw.position.set(s * 8.5, 0.1, -20); sw.receiveShadow = true; scene.add(sw); }
+
+function facade(seed) {
+  const r = rng(seed), cells = [];
+  for (let i = 0; i < 64; i++) cells.push(r());
+  const draw = emissive => (g, S) => {
+    const cw = S / 8;
+    if (emissive) { g.fillStyle = '#000'; g.fillRect(0, 0, S, S); }
+    else {
+      g.fillStyle = '#4a4548'; g.fillRect(0, 0, S, S);
+      for (let i = 0; i < 2600; i++) { const v = 40 + r() * 50 | 0; g.fillStyle = `rgba(${v},${v - 3},${v},0.35)`; g.fillRect(r() * S, r() * S, 2 + r() * 5, 1 + r() * 3); }
+      for (let i = 0; i < 14; i++) { const x = r() * S, w = 6 + r() * 26; const gr = g.createLinearGradient(0, 0, 0, S); gr.addColorStop(0, 'rgba(10,8,10,0.55)'); gr.addColorStop(1, 'rgba(10,8,10,0)'); g.fillStyle = gr; g.fillRect(x, 0, w, S * (0.3 + r() * 0.7)); }
+    }
+    for (let i = 0; i < 64; i++) {
+      const x = (i % 8) * cw + cw * 0.2, y = (i / 8 | 0) * cw + cw * 0.16, w = cw * 0.6, h = cw * 0.66, k = cells[i];
+      if (emissive) { if (k > 0.93) { g.fillStyle = k > 0.97 ? '#ffb869' : '#8fb4ff'; g.fillRect(x + 2, y + 2, w - 4, h - 4); } continue; }
+      g.fillStyle = '#2a2729'; g.fillRect(x - 3, y - 3, w + 6, h + 6);
+      g.fillStyle = k > 0.93 ? '#5a4630' : '#08090d'; g.fillRect(x, y, w, h);
+      if (k < 0.3) { g.fillStyle = 'rgba(70,80,95,0.5)'; g.beginPath(); g.moveTo(x, y + h); g.lineTo(x + w * 0.3, y + h * (0.3 + k)); g.lineTo(x + w * 0.55, y + h * 0.8); g.lineTo(x + w * 0.8, y + h * 0.35); g.lineTo(x + w, y + h); g.fill(); }
+    }
+  };
+  return { map: canvasTex(512, draw(false)), em: canvasTex(512, draw(true)) };
+}
+const FAC = [facade(11), facade(23), facade(37)];
+for (const side of [-1, 1]) {
+  let z = -78;
+  while (z < 46) {
+    const d = 7 + R() * 8, w = 9 + R() * 8, h = 8 + R() * 26;
+    if (R() < 0.1) { z += d * 0.5; continue; }
+    const f = FAC[R() * 3 | 0], map = f.map.clone(), em = f.em.clone();
+    for (const t of [map, em]) { t.repeat.set(Math.max(1, d / 15), h / 15); t.offset.set(R(), R()); t.needsUpdate = true; }
+    const g = 0.5 + R() * 0.4;
+    const mat = new THREE.MeshStandardMaterial({ map, emissiveMap: em, emissive: 0xffffff, emissiveIntensity: 0.8, roughness: 0.95, color: new THREE.Color(g, g * 0.97, g) });
+    const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+    b.position.set(side * (9.6 + w / 2), h / 2, z + d / 2); b.castShadow = b.receiveShadow = true; scene.add(b);
+    for (let k = 0; k < 3; k++) {
+      const ch = new THREE.Mesh(new THREE.BoxGeometry(w * (0.2 + R() * 0.5), 1.5 + R() * 6, d * (0.2 + R() * 0.5)), concrete);
+      ch.position.set(b.position.x + (R() - 0.5) * w * 0.5, h + R() * 1.5, b.position.z + (R() - 0.5) * d * 0.5);
+      ch.rotation.set((R() - 0.5) * 0.5, R() * 3, (R() - 0.5) * 0.5); ch.castShadow = true; scene.add(ch);
+    }
+    z += d + 0.3 + R() * 1.4;
+  }
+}
+// distant skyline silhouettes
+for (let i = 0; i < 46; i++) {
+  const h = 18 + R() * 60, x = (R() - 0.5) * 240; if (Math.abs(x) < 16) continue;
+  const b = new THREE.Mesh(new THREE.BoxGeometry(8 + R() * 14, h, 10), concrete);
+  b.position.set(x, h / 2, -95 - R() * 60); b.rotation.z = (R() - 0.5) * (R() < 0.2 ? 0.25 : 0.02); scene.add(b);
+}
+// collapsed slabs, girders
+for (let i = 0; i < 9; i++) {
+  const s = i % 2 ? 1 : -1, slab = new THREE.Mesh(new THREE.BoxGeometry(5 + R() * 3, 0.45, 3 + R() * 4), concrete);
+  slab.position.set(s * (7.6 + R() * 1.2), 1.4 + R() * 1.6, -44 + i * 8.5 + R() * 4); slab.rotation.set((R() - 0.5) * 0.4, R() * 0.6, s * (0.6 + R() * 0.5));
+  slab.castShadow = slab.receiveShadow = true; scene.add(slab);
+  const gi = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.22, 6 + R() * 5), darkMetal);
+  gi.position.set(-s * (5.6 + R() * 2), 1 + R() * 2.4, -40 + i * 8 + R() * 5); gi.rotation.set(0.5 + R() * 0.8, R() * 3, R()); gi.castShadow = true; scene.add(gi);
+}
+// rubble (the middle of the street is kept clear for the fight and the cameras)
+{
+  const N = 380, im = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1, 0), concrete, N), m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
+  for (let i = 0; i < N; i++) {
+    let x, z; do { x = (R() - 0.5) * 15; z = -48 + R() * 76; } while (Math.abs(x) < 3.6 && z > -15 && z < 14);
+    const edge = Math.abs(x) > 4.6, s = (edge ? 0.25 + R() * 0.75 : 0.06 + R() * 0.2);
+    e.set(R() * 6, R() * 6, R() * 6); q.setFromEuler(e);
+    m.compose(v3(x, s * 0.35, z), q, v3(s * (0.7 + R() * 0.8), s * (0.5 + R() * 0.6), s * (0.7 + R() * 0.8))); im.setMatrixAt(i, m);
+  }
+  im.castShadow = im.receiveShadow = true; scene.add(im);
+}
+// wrecked cars
+const carMat = new THREE.MeshStandardMaterial({ color: 0x1b1717, roughness: 0.7, metalness: 0.4 });
+[[-4.6, -3, 0.35, 0.05], [4.2, -13, -0.6, 0.12], [4.5, 12, 0.2, -0.06], [-4.1, 16, -0.15, 0.0], [-4.5, -22, 1.2, 0.3], [3.9, -31, 0.4, -0.1], [-1.5, -40, 1.5, 0.0]].forEach(([x, z, yaw, roll]) => {
+  const car = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.55, 4.2), carMat); body.position.y = 0.55;
+  const cab = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.5, 2.0), carMat); cab.position.set(0, 1.05, -0.2);
+  car.add(body, cab);
+  for (const [wx, wz] of [[-0.9, 1.3], [0.9, 1.3], [-0.9, -1.3], [0.9, -1.3]]) { const wh = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.25, 12), darkMetal); wh.rotation.z = Math.PI / 2; wh.position.set(wx, 0.34, wz); car.add(wh); }
+  car.position.set(x, 0, z); car.rotation.set(0, yaw, roll); car.traverse(o => { o.castShadow = o.receiveShadow = true; }); scene.add(car);
+});
+// street lamps
+const bulbMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+for (let i = 0; i < 12; i++) {
+  const s = i % 2 ? 1 : -1, lamp = new THREE.Group();
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.1, 6, 8), darkMetal); pole.position.y = 3;
+  const arm = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.08, 0.08), darkMetal); arm.position.set(-s * 0.8, 6, 0);
+  const head = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.1, 0.22), i === 3 || i === 6 ? bulbMat : darkMetal); head.position.set(-s * 1.6, 5.93, 0);
+  lamp.add(pole, arm, head); lamp.position.set(s * 7.3, 0, -52 + i * 7.5); lamp.rotation.set((R() - 0.5) * 0.35, 0, (R() - 0.5) * 0.5);
+  lamp.traverse(o => { o.castShadow = true; }); scene.add(lamp);
+}
+
+/* ───────────── particles (stateless, GPU: every puff is a pure function of time) ───────────── */
+const particleMats = [];
+function makeParticles(o) {
+  const n = o.count, pos = new Float32Array(n * 3), vel = new Float32Array(n * 3), data = new Float32Array(n * 4);
+  for (let i = 0; i < n; i++) { const p = o.init(i); pos.set(p.o, i * 3); vel.set(p.v, i * 3); data.set([p.birth, p.life, p.size, R()], i * 4); }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('aVel', new THREE.BufferAttribute(vel, 3));
+  geo.setAttribute('aData', new THREE.BufferAttribute(data, 4));
+  const mat = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, fog: false, blending: o.additive ? THREE.AdditiveBlending : THREE.NormalBlending,
+    uniforms: {
+      uTime: { value: 0 }, uPx: { value: 1000 }, uLoop: { value: o.loop ? 1 : 0 }, uGravity: { value: o.gravity || 0 }, uDrag: { value: o.drag || 0 },
+      uGrow: { value: o.grow || 0 }, uTurb: { value: o.turb || 0 }, uBounce: { value: o.bounce ? 1 : 0 }, uColor: { value: new THREE.Vector3(...o.color) },
+      uOpacity: { value: o.opacity ?? 1 }, uFadeIn: { value: o.fadeIn || 0.12 }, uSoft: { value: o.soft || 1.5 }
+    },
+    vertexShader: `
+      attribute vec3 aVel; attribute vec4 aData;
+      uniform float uTime,uPx,uLoop,uGravity,uDrag,uGrow,uTurb,uBounce,uFadeIn; varying float vA;
+      void main(){
+        float life=aData.y;
+        float age=uLoop>0.5 ? mod(uTime+aData.x,life) : uTime-aData.x;
+        float k=age/life, d=max(uDrag,0.0001);
+        vec3 p=position+aVel*((1.0-exp(-d*age))/d);
+        p.y-=0.5*uGravity*age*age;
+        p.x+=sin(age*1.7+aData.w*40.0)*uTurb*age; p.z+=cos(age*1.3+aData.w*27.0)*uTurb*age;
+        if(uBounce>0.5 && p.y<0.04) p.y=(0.04-p.y)*0.4+0.04;
+        vA=(k<0.0||k>1.0)?0.0:smoothstep(0.0,uFadeIn,k)*(1.0-smoothstep(0.5,1.0,k));
+        vec4 mv=modelViewMatrix*vec4(p,1.0);
+        vA*=exp(-pow(0.02*-mv.z,2.0));
+        gl_Position=projectionMatrix*mv;
+        gl_PointSize=min(aData.z*(1.0+uGrow*k)*uPx/max(-mv.z,0.1),300.0);
+        if(vA<=0.0) gl_Position=vec4(2.0,2.0,2.0,1.0);
+      }`,
+    fragmentShader: `
+      uniform vec3 uColor; uniform float uOpacity,uSoft; varying float vA;
+      void main(){ float d=length(gl_PointCoord-0.5)*2.0; float a=pow(max(1.0-d,0.0),uSoft); gl_FragColor=vec4(uColor,a*vA*uOpacity); }`
+  });
+  mat.userData.warp = !!o.warp;
+  const pts = new THREE.Points(geo, mat); pts.frustumCulled = false; pts.renderOrder = o.order || 5; scene.add(pts); particleMats.push(mat); return pts;
+}
+// a few embers drifting through the street (no haze layer any more)
+makeParticles({ count: 150, loop: true, additive: true, color: [1.6, 0.7, 0.3], opacity: 0.45, turb: 0.05,
+  init: () => ({ o: [(R() - 0.5) * 16, R() * 6, -24 + R() * 46], v: [0.2 + R() * 0.3, 0.05 + R() * 0.15, 0.3 + R() * 0.4], birth: R() * 12, life: 6 + R() * 6, size: 0.02 + R() * 0.035 }) });
+// two far-off fires: flames, sparks, a little smoke
+FIRES.forEach(f => {
+  makeParticles({ count: 50, loop: true, additive: true, color: [1.9, 0.6, 0.12], opacity: 0.5, grow: -0.6, turb: 0.25,
+    init: () => ({ o: [f.x + (R() - 0.5) * 1.1, f.y + R() * 0.2, f.z + (R() - 0.5) * 1.4], v: [(R() - 0.5) * 0.3, 1.2 + R() * 1.4, (R() - 0.5) * 0.3], birth: R() * 3, life: 0.5 + R() * 0.6, size: 0.4 + R() * 0.45 }) });
+  makeParticles({ count: 40, loop: true, additive: true, color: [3.0, 1.1, 0.25], turb: 0.4,
+    init: () => ({ o: [f.x + (R() - 0.5), f.y + 0.3, f.z + (R() - 0.5)], v: [0.3 + (R() - 0.5) * 0.8, 1.0 + R() * 2.2, 0.4 + (R() - 0.5) * 0.8], birth: R() * 6, life: 1.6 + R() * 2.6, size: 0.025 + R() * 0.04 }) });
+  makeParticles({ count: 18, loop: true, color: [0.035, 0.03, 0.04], opacity: 0.3, grow: 2.2, turb: 0.2, soft: 1.1, order: 4,
+    init: () => ({ o: [f.x + (R() - 0.5) * 0.8, f.y + 0.8, f.z + (R() - 0.5) * 0.8], v: [0.5 + R() * 0.4, 1.6 + R() * 0.9, 0.5], birth: R() * 8, life: 5 + R() * 3, size: 1.2 + R() * 1.0 }) });
+});
+
+/* ───────────── beam + impact effects ───────────── */
+const beamGeo = new THREE.CylinderGeometry(1, 1, 1, 14, 1, true); beamGeo.rotateX(Math.PI / 2); beamGeo.translate(0, 0, 0.5);
+const orbGeo = new THREE.SphereGeometry(1, 20, 14);
+function glowMat(r, g, b) { const m = new THREE.MeshBasicMaterial({ fog: false, side: THREE.DoubleSide }); m.color.setRGB(r, g, b); return m; }
+function addMat(r, g, b, opacity = 1) { const m = new THREE.MeshBasicMaterial({ fog: false, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, opacity }); m.color.setRGB(r, g, b); return m; }
+function makeBeam(c) {
+  const g = new THREE.Group();
+  const core = new THREE.Mesh(beamGeo, addMat(1.4 + c[0] * 1.6, 1.4 + c[1] * 1.6, 1.4 + c[2] * 1.6)); core.scale.set(0.4, 0.4, 1);
+  const shell = new THREE.Mesh(beamGeo, new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, fog: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+    uniforms: { uTime: { value: 0 }, uLen: { value: 1 }, uColor: { value: new THREE.Vector3(c[0] * 2.2, c[1] * 2.2, c[2] * 2.2) } },
+    vertexShader: `varying vec2 vUv; varying vec3 vN; void main(){ vUv=uv; vN=normalize(normalMatrix*normal); gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
+    fragmentShader: `uniform float uTime,uLen; uniform vec3 uColor; varying vec2 vUv; varying vec3 vN;
+      void main(){ float b=0.55+0.45*sin(vUv.y*uLen*7.0-uTime*46.0+sin(vUv.x*12.566)*2.2); float rim=pow(abs(vN.z),1.4); gl_FragColor=vec4(uColor*b,rim*0.8); }`
+  }));
+  g.add(core, shell); g.shell = shell; g.visible = false; g.frustumCulled = false; scene.add(g); return g;
+}
+function setBeam(b, from, to, grow, r, t) {
+  b.visible = grow > 0.002; if (!b.visible) return;
+  b.position.copy(from); b.lookAt(to);
+  const len = from.distanceTo(to) * grow; b.scale.set(r, r, len);
+  b.shell.material.uniforms.uTime.value = t; b.shell.material.uniforms.uLen.value = len;
+}
+// a camera-facing starburst: used where the beam splashes on the shield and where the punch lands
+function makeBurst(r, g, b) {
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, fog: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+    uniforms: { uColor: { value: new THREE.Vector3(r, g, b) }, uI: { value: 0 }, uSeed: { value: 0 } },
+    vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
+    fragmentShader: `uniform vec3 uColor; uniform float uI,uSeed; varying vec2 vUv;
+      void main(){ vec2 p=vUv*2.0-1.0; float r=length(p), a=atan(p.y,p.x);
+        float rays=pow(abs(sin(a*4.0+uSeed)),14.0)+0.6*pow(abs(sin(a*7.0-uSeed*1.7)),22.0);
+        float v=(1.0-smoothstep(0.0,0.30,r))*1.2+rays*(1.0-smoothstep(0.10,0.95,r))*0.8;
+        v*=1.0-smoothstep(0.8,1.0,r);
+        gl_FragColor=vec4(uColor*v*uI,1.0); }`
+  }));
+  m.visible = false; m.renderOrder = 6; m.frustumCulled = false; scene.add(m); return m;
+}
+const splash = makeBurst(0.5, 1.5, 0.8), hitStar = makeBurst(1.5, 1.2, 0.75);
+const hitRing = new THREE.Mesh(new THREE.RingGeometry(0.88, 1, 48), addMat(1.3, 1.1, 0.8, 0)); hitRing.visible = false; hitRing.renderOrder = 6; hitRing.frustumCulled = false; scene.add(hitRing);
+
+/* ───────────── posing tools: work on any rig, all in world space ─────────────
+   These sit on top of the animation clips, so an arm can throw a punch or hold a shield
+   with a bent elbow while the legs keep running from the clip.                          */
+const Y_AX = new V3(0, 1, 0);
+const _a1 = new V3(), _b1 = new V3(), _q1 = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _q3 = new THREE.Quaternion();
+const wp = (o, out) => out.setFromMatrixPosition(o.matrixWorld);
+// turn `bone` so that the line bone→child points along `dir` (unit, world), blended by w
+function aimSeg(bone, child, dir, w) {
+  _a1.setFromMatrixPosition(bone.matrixWorld); _b1.setFromMatrixPosition(child.matrixWorld).sub(_a1);
+  if (_b1.lengthSq() < 1e-10) return; _b1.normalize();
+  _q1.setFromUnitVectors(_b1, dir); bone.getWorldQuaternion(_q2); _q1.multiply(_q2);
+  bone.parent.getWorldQuaternion(_q3).invert().multiply(_q1);
+  bone.quaternion.slerp(_q3, w); bone.updateWorldMatrix(false, true);
+}
+// extra rotation of `bone` about a world axis
+function twist(bone, axis, ang) {
+  if (!bone || Math.abs(ang) < 1e-5) return;
+  bone.getWorldQuaternion(_q2); _q1.setFromAxisAngle(axis, ang).multiply(_q2);
+  bone.parent.getWorldQuaternion(_q3).invert().multiply(_q1);
+  bone.quaternion.copy(_q3); bone.updateWorldMatrix(false, true);
+}
+// two-bone arm solver: puts the wrist on `target`, elbow pushed towards `pole`
+const _s = new V3(), _e = new V3(), _hd = new V3(), _tg = new V3(), _pl = new V3(), _d1 = new V3(), _d2 = new V3();
+function armIK(c, side, target, pole, w) {
+  const up = c.B[side + 'Arm'], lo = c.B[side + 'ForeArm'], hd = c.B[side + 'Hand'];
+  if (!up || !lo || !hd || w <= 0.001) return;
+  _s.setFromMatrixPosition(up.matrixWorld); _e.setFromMatrixPosition(lo.matrixWorld); _hd.setFromMatrixPosition(hd.matrixWorld);
+  const l1 = _s.distanceTo(_e), l2 = _e.distanceTo(_hd);
+  _tg.copy(target).sub(_s); let d = _tg.length(); if (d < 1e-4 || l1 < 1e-5 || l2 < 1e-5) return; _tg.divideScalar(d);
+  d = Math.min(Math.max(d, Math.abs(l1 - l2) + 0.01), (l1 + l2) * 0.985);
+  const a = (l1 * l1 - l2 * l2 + d * d) / (2 * d), h = Math.sqrt(Math.max(l1 * l1 - a * a, 0));
+  _pl.copy(pole).addScaledVector(_tg, -pole.dot(_tg));
+  if (_pl.lengthSq() < 1e-6) _pl.set(0.3, -1, 0.2).addScaledVector(_tg, -(_tg.x * 0.3 - _tg.y + _tg.z * 0.2));
+  _pl.normalize();
+  _d1.copy(_tg).multiplyScalar(a).addScaledVector(_pl, h).normalize();
+  aimSeg(up, lo, _d1, w);
+  _e.setFromMatrixPosition(lo.matrixWorld);
+  _d2.copy(_s).addScaledVector(_tg, d).sub(_e).normalize();
+  aimSeg(lo, hd, _d2, w);
+}
+// roll a bone about its own length until a direction fixed to it (nLocal) faces `want`
+const _ax = new V3(), _n1 = new V3(), _w1 = new V3(), _c1x = new V3();
+function faceTwist(bone, child, nLocal, want, w) {
+  _a1.setFromMatrixPosition(bone.matrixWorld); _ax.setFromMatrixPosition(child.matrixWorld).sub(_a1);
+  if (_ax.lengthSq() < 1e-10) return; _ax.normalize();
+  bone.getWorldQuaternion(_q2); _n1.copy(nLocal).applyQuaternion(_q2);
+  _n1.addScaledVector(_ax, -_n1.dot(_ax)); _w1.copy(want).addScaledVector(_ax, -want.dot(_ax));
+  if (_n1.lengthSq() < 1e-6 || _w1.lengthSq() < 1e-6) return; _n1.normalize(); _w1.normalize();
+  let ang = Math.acos(Math.max(-1, Math.min(1, _n1.dot(_w1)))); if (_c1x.crossVectors(_n1, _w1).dot(_ax) < 0) ang = -ang;
+  twist(bone, _ax, ang * w);
+}
+
+/* ───────────── loading + character rigs ───────────── */
+const loader = new GLTFLoader();
+const BASES = ['https://cdn.jsdelivr.net/gh/mrdoob/three.js@r160/examples/models/gltf/', 'https://threejs.org/examples/models/gltf/', 'https://raw.githubusercontent.com/mrdoob/three.js/r160/examples/models/gltf/'];
+async function loadGLB(path) { for (const b of BASES) { try { return await loader.loadAsync(b + path); } catch (e) { console.warn('retrying', path); } } throw new Error('Could not load ' + path); }
+function findBone(root, re) { let b = null; root.traverse(o => { if (!b && o.isBone && re.test(o.name)) b = o; }); return b; }
+function prep(gltf, faceFix) {
+  const s = gltf.scene; s.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(s, true), clips = {};
+  gltf.animations.forEach(a => { clips[a.name.toLowerCase()] = a; });
+  // work out which way the rig faces from its foot bones, so every model ends up facing +Z
+  const foot = findBone(s, /LeftFoot$/), toe = findBone(s, /LeftToeBase$/);
+  if (foot && toe) faceFix = new V3().setFromMatrixPosition(toe.matrixWorld).z < new V3().setFromMatrixPosition(foot.matrixWorld).z ? Math.PI : 0;
+  return { scene: s, clips, height: box.max.y - box.min.y, minY: box.min.y, faceFix };
+}
+// the soldier's khaki texture is turned to light grey so the suit colour comes out clean and strong
+const greyCache = new Map();
+function greyMap(tex) {
+  if (greyCache.has(tex)) return greyCache.get(tex);
+  let out = null;
+  try {
+    const img = tex.image, w = img.width, h = img.height, cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+    const g = cv.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0);
+    const d = g.getImageData(0, 0, w, h), a = d.data;
+    for (let i = 0; i < a.length; i += 4) { const l = 0.3 * a[i] + 0.59 * a[i + 1] + 0.11 * a[i + 2], v = Math.min(255, 96 + l * 1.15); a[i] = a[i + 1] = a[i + 2] = v; }
+    g.putImageData(d, 0, 0);
+    out = new THREE.CanvasTexture(cv); out.flipY = tex.flipY; out.colorSpace = tex.colorSpace; out.wrapS = tex.wrapS; out.wrapT = tex.wrapT; out.anisotropy = 4;
+  } catch (e) { console.warn('texture recolour skipped', e); }
+  greyCache.set(tex, out); return out;
+}
+const BONES = ['Hips', 'Spine', 'Spine1', 'Spine2', 'Neck', 'Head', 'LeftArm', 'LeftForeArm', 'LeftHand', 'RightArm', 'RightForeArm', 'RightHand', 'LeftUpLeg', 'LeftLeg', 'LeftFoot', 'RightUpLeg', 'RightLeg', 'RightFoot'];
+const SIDES = ['Left', 'Right'];
+function makeChar(src, def) {
+  const root = new THREE.Group(), lean = new THREE.Group(), model = SkeletonUtils.clone(src.scene), sc = def.h / src.height, pivot = def.h * 0.53;
+  model.scale.setScalar(sc); model.position.y = -src.minY * sc - pivot; model.rotation.y = src.faceFix;
+  lean.position.y = pivot; lean.add(model); root.add(lean); scene.add(root);   // `lean` tips the whole body about the hips
+  model.traverse(o => {
+    if (!o.isMesh) return;
+    o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false;
+    const tint = m => {
+      m = m.clone();
+      if (def.model === 'soldier') { if (m.map) m.map = greyMap(m.map); m.color.set(def.suit); m.roughness = 0.8; m.metalness = 0; }
+      else if (def.model === 'xbot') { const j = /joint/i.test(m.name + o.name); m.color.set(j ? def.trim : def.suit); m.metalness = 0.1; m.roughness = j ? 0.5 : 0.62; }
+      else if (m.name === 'Main') { m.color.set(def.suit); m.metalness = 0.15; m.roughness = 0.55; }
+      else if (m.isMeshStandardMaterial) { m.metalness = Math.min(m.metalness, 0.3); m.roughness = Math.max(m.roughness, 0.5); }
+      return m;
+    };
+    o.material = Array.isArray(o.material) ? o.material.map(tint) : tint(o.material);
+  });
+  root.updateMatrixWorld(true);
+  const c = { root, lean, model, def, s: def.h / 1.8, B: {}, P: {}, act: {}, mixer: new THREE.AnimationMixer(model), fwd: v3(0, 0, 1), left: v3(1, 0, 0), ok: false };
+  for (const n of BONES) { const b = findBone(model, new RegExp(n + '$')); if (b) { c.B[n] = b; c.P[n] = new V3().setFromMatrixPosition(b.matrixWorld); } }
+  const use = (key, ...names) => { for (const n of names) if (src.clips[n]) { const a = c.mixer.clipAction(src.clips[n]); a.play(); a.setEffectiveWeight(0); c.act[key] = a; return; } };
+  use('idle', 'idle'); use('run', 'run', 'running'); use('pose', 'sneak_pose');
+  c.poseB = Object.values(c.B); c.poseQ = c.poseB.map(b => b.quaternion.clone());
+  measure(c);
+  return c;
+}
+// Run the clips for this instant. The mixer only writes a bone when its value changes, so the clean clip
+// pose is put back first and saved after: the hand-posing on top never piles up on a frozen frame.
+function evalClips(c) {
+  const pb = c.poseB, pq = c.poseQ;
+  for (let i = 0; i < pb.length; i++) pb[i].quaternion.copy(pq[i]);
+  c.mixer.update(0);
+  for (let i = 0; i < pb.length; i++) pq[i].copy(pb[i].quaternion);
+}
+function play(a, w, time) { if (!a) return; a.setEffectiveWeight(w); const d = a.getClip().duration; a.time = d > 0 ? ((time % d) + d) % d : 0; }
+
+/* body measurements: sample the skinned surface once, so armour is sized to the model
+   instead of guessed. Everything falls back to standard proportions if a sample is odd. */
+function measure(c) {
+  const pts = [], v = new V3();
+  try {
+    c.model.traverse(o => {
+      if (!o.isMesh || !o.geometry.attributes.position) return;
+      const n = o.geometry.attributes.position.count, step = Math.max(1, Math.floor(n / 7000));
+      for (let i = 0; i < n; i += step) { o.getVertexPosition(i, v); v.applyMatrix4(o.matrixWorld); if (Number.isFinite(v.x + v.y + v.z)) pts.push(v.x, v.y, v.z); }
+    });
+  } catch (e) { console.warn('measure skipped', e); }
+  c.pts = pts;
+  c.limbR = (A, Bp, f, fallback) => {
+    const ax = Bp.clone().sub(A), len = ax.length(); if (len < 1e-4) return fallback; ax.normalize();
+    const mx = A.x + ax.x * len * f, my = A.y + ax.y * len * f, mz = A.z + ax.z * len * f, ds = [], lim = fallback * 2.6, slab = 0.03 * c.s;
+    for (let i = 0; i < pts.length; i += 3) {
+      const dx = pts[i] - mx, dy = pts[i + 1] - my, dz = pts[i + 2] - mz, al = dx * ax.x + dy * ax.y + dz * ax.z; if (Math.abs(al) > slab) continue;
+      const pr = Math.sqrt(Math.max(dx * dx + dy * dy + dz * dz - al * al, 0)); if (pr < lim) ds.push(pr);
+    }
+    if (ds.length < 6) return fallback; ds.sort((a, b) => a - b);
+    return Math.min(Math.max(ds[Math.floor(ds.length * 0.8)], fallback * 0.7), fallback * 1.7);
+  };
+}
+function ext(c, y0, y1, ax) {
+  const p = c.pts; let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9, ym = -1e9, n = 0;
+  for (let i = 0; i < p.length; i += 3) {
+    const y = p[i + 1]; if (y < y0 || y > y1 || Math.abs(p[i]) > ax) continue; n++;
+    if (p[i] < x0) x0 = p[i]; if (p[i] > x1) x1 = p[i]; if (p[i + 2] < z0) z0 = p[i + 2]; if (p[i + 2] > z1) z1 = p[i + 2]; if (y > ym) ym = y;
+  }
+  return n >= 8 ? { x0, x1, z0, z1, y1: ym } : null;
+}
+const clampTo = (v, nom, lo, hi) => Number.isFinite(v) ? Math.min(Math.max(v, nom * lo), nom * hi) : nom;
+
+/* ───────────── costume parts ───────────── */
+function armour(color, metal = 0.4, rough = 0.45) { const m = new THREE.MeshStandardMaterial({ color, metalness: metal, roughness: rough, side: THREE.DoubleSide }); if (ENV) { m.envMap = ENV; m.envMapIntensity = 0.55; } return m; }
+function fabric(color) { return new THREE.MeshStandardMaterial({ color, roughness: 0.88, metalness: 0, side: THREE.DoubleSide }); }
+function mesh(geo, mat) { const m = new THREE.Mesh(geo, mat); m.castShadow = true; m.receiveShadow = true; return m; }
+const _mi = new THREE.Matrix4();
+// pin `obj` (placed in character space, rest pose) rigidly to a bone
+function attach(bone, obj) { obj.updateMatrix(); obj.matrix.premultiply(_mi.copy(bone.matrixWorld).invert()); obj.matrixAutoUpdate = false; bone.add(obj); return obj; }
+function anchor(c, bone, x, y, z) { const o = new THREE.Object3D(); o.position.set(x, y, z); return attach(c.B[bone], o); }
+function tube(A, Bp, r0, r1, f0, f1, mat) {      // tapered sleeve along A→B (r0 at the A end)
+  const d = Bp.clone().sub(A), len = d.length(); d.normalize();
+  const m = mesh(new THREE.CylinderGeometry(r1, r0, len * (f1 - f0), 14, 1, false), mat);
+  m.quaternion.setFromUnitVectors(Y_AX, d); m.position.copy(A).addScaledVector(d, len * (f0 + f1) / 2); return m;
+}
+function poly(pts, depth, mat) {                  // flat emblem / fin cut from an outline
+  const sh = new THREE.Shape(pts.map(p => new THREE.Vector2(p[0], p[1])));
+  const g = new THREE.ExtrudeGeometry(sh, { depth, bevelEnabled: false }); g.translate(0, 0, -depth / 2); return mesh(g, mat);
+}
+const chevron = (w, h, t) => [[-w, 0], [0, h], [w, 0], [w, -t], [0, h - t], [-w, -t]];
+const diamond = (w, h) => [[0, h], [w, 0], [0, -h], [-w, 0]];
+const triDown = (w, h) => [[-w, h], [w, h], [0, -h]];
+function crescent(r) {
+  const a0 = 0.95, d = r * 0.45, pts = [], ex = r * Math.cos(a0), ey = r * Math.sin(a0), q = Math.hypot(ex - d, ey), b0 = Math.atan2(ey, ex - d);
+  for (let i = 0; i <= 16; i++) { const a = lerp(a0, Math.PI * 2 - a0, i / 16); pts.push([r * Math.cos(a), r * Math.sin(a)]); }
+  for (let i = 1; i < 16; i++) { const b = lerp(Math.PI * 2 - b0, b0, i / 16); pts.push([d + q * Math.cos(b), q * Math.sin(b)]); }
+  return pts;
+}
+function makeCloth(cols, rows, mat) {
+  const n = (cols + 1) * (rows + 1), pos = new Float32Array(n * 3), idx = [];
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) { const a = r * (cols + 1) + c, b = a + 1, d = a + cols + 1, e = d + 1; idx.push(a, d, b, b, d, e); }
+  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setIndex(idx);
+  const m = new THREE.Mesh(geo, mat); m.frustumCulled = false; m.castShadow = true; m.receiveShadow = true; const tmp = new V3();
+  m.shape = fn => { let k = 0; for (let r = 0; r <= rows; r++) for (let c = 0; c <= cols; c++) { fn(c / cols, r / rows, tmp); pos[k++] = tmp.x; pos[k++] = tmp.y; pos[k++] = tmp.z; } geo.attributes.position.needsUpdate = true; geo.computeVertexNormals(); };
+  scene.add(m); return m;
+}
+
+/* the fitting kit: measures one humanoid and hands back builders for each armour piece */
+function kit(c) {
+  const { B, P, s } = c;
+  for (const n of BONES) if (!B[n]) throw new Error('missing bone ' + n);
+  const shX = Math.abs(P.LeftArm.x - P.RightArm.x) / 2, shY = (P.LeftArm.y + P.RightArm.y) / 2;
+  const T = { cx: (P.LeftArm.x + P.RightArm.x) / 2, hw: clampTo(shX * 0.92, 0.165 * s, 0.75, 1.35), cz: P.Spine2.z + 0.01 * s, hd: 0.115 * s };
+  const te = ext(c, P.Spine1.y, P.Spine2.y + 0.05 * s, shX * 0.8);
+  if (te) { T.hd = clampTo((te.z1 - te.z0) / 2, 0.115 * s, 0.7, 1.6); const cz = (te.z0 + te.z1) / 2; if (Math.abs(cz - P.Spine2.z) < 0.1 * s) T.cz = cz; }
+  T.zf = T.cz + T.hd; T.zb = T.cz - T.hd;
+  const he = ext(c, P.Head.y + 0.035 * s, 99, 0.2 * s);
+  const hTop = clampTo((he ? he.y1 : NaN) - P.Head.y, 0.2 * s, 0.75, 1.5);
+  const H = { cx: T.cx, cy: P.Head.y + hTop * 0.46, cz: P.Head.z + 0.02 * s, rx: 0.085 * s, ry: hTop * 0.6, rz: 0.105 * s };
+  if (he) { H.rx = clampTo((he.x1 - he.x0) / 2, 0.085 * s, 0.8, 1.5); H.rz = clampTo((he.z1 - he.z0) / 2, 0.105 * s, 0.8, 1.5); const cz = (he.z0 + he.z1) / 2; if (Math.abs(cz - P.Head.z) < 0.1 * s) H.cz = cz; }
+  const K = { T, H, shX, shY, front: T.zf, back: T.zb, hg: 1.12 };
+  K.on = (bone, m) => attach(B[bone], m);
+  K.cuirass = (mat, g = 1.13) => {
+    const y0 = P.Spine.y + 0.02 * s, y1 = shY - 0.005 * s;
+    const m = mesh(new THREE.CylinderGeometry(1, 0.84, y1 - y0, 22, 1, true), mat); m.scale.set(T.hw * g, 1, T.hd * g); m.position.set(T.cx, (y0 + y1) / 2, T.cz); K.on('Spine2', m);
+    const yoke = mesh(new THREE.SphereGeometry(1, 20, 10), mat); yoke.scale.set(T.hw * g * 1.06, 0.055 * s, T.hd * g * 1.02); yoke.position.set(T.cx, y1, T.cz); K.on('Spine2', yoke);
+    K.front = T.cz + T.hd * g; K.back = T.cz - T.hd * g;
+  };
+  K.badge = (m, dy = 0, lift = 0.006) => { m.position.set(T.cx, P.Spine2.y + dy, K.front + lift * s); return K.on('Spine2', m); };
+  K.pauldron = (side, mat, k = 1, mat2) => {
+    const sg = side === 'Left' ? 1 : -1, A = P[side + 'Arm'];
+    const d = mesh(new THREE.SphereGeometry(1, 20, 10, 0, Math.PI * 2, 0, Math.PI / 2), mat); d.scale.set(0.11 * s * k, 0.085 * s * k, 0.12 * s * k); d.position.set(A.x + sg * 0.03 * s, A.y + 0.012 * s, A.z); K.on(side + 'Arm', d);
+    if (mat2) { const e = mesh(new THREE.SphereGeometry(1, 20, 10, 0, Math.PI * 2, 0, Math.PI / 2), mat2); e.scale.set(0.09 * s * k, 0.07 * s * k, 0.105 * s * k); e.position.set(A.x + sg * 0.085 * s * k, A.y - 0.015 * s, A.z); e.rotation.z = -sg * 0.5; K.on(side + 'Arm', e); }
+  };
+  K.bracer = (side, mat, k = 1) => { const A = P[side + 'ForeArm'], Bp = P[side + 'Hand'], r = c.limbR(A, Bp, 0.5, 0.043 * s); K.on(side + 'ForeArm', tube(A, Bp, r * 1.5 * k, r * 1.2 * k, 0.12, 0.9, mat)); return r; };
+  K.fist = (side, mat, k = 1) => {
+    const A = P[side + 'ForeArm'], Bp = P[side + 'Hand'], d = Bp.clone().sub(A).normalize();
+    const m = mesh(new THREE.SphereGeometry(1, 14, 10), mat); m.scale.set(0.058 * s * k, 0.1 * s * k, 0.07 * s * k); m.quaternion.setFromUnitVectors(Y_AX, d); m.position.copy(Bp).addScaledVector(d, 0.085 * s); K.on(side + 'Hand', m);
+  };
+  K.greave = (side, mat) => {
+    const A = P[side + 'Leg'], Bp = P[side + 'Foot'], r = c.limbR(A, Bp, 0.45, 0.052 * s); K.on(side + 'Leg', tube(A, Bp, r * 1.45, r * 1.15, 0.06, 0.88, mat));
+    const k = mesh(new THREE.SphereGeometry(1, 12, 8), mat); k.scale.set(r * 1.25, r * 1.5, r * 1.1); k.position.set(A.x, A.y, A.z + r * 0.95); K.on(side + 'Leg', k);
+  };
+  K.belt = (mat, mat2) => {
+    const y = P.Hips.y + 0.03 * s, e = ext(c, y - 0.03 * s, y + 0.03 * s, shX * 1.2); let hw = T.hw * 0.95, hd = T.hd * 0.95, cz = T.cz;
+    if (e) { hw = clampTo((e.x1 - e.x0) / 2, 0.16 * s, 0.75, 1.35); hd = clampTo((e.z1 - e.z0) / 2, 0.11 * s, 0.7, 1.6); const z = (e.z0 + e.z1) / 2; if (Math.abs(z - P.Hips.z) < 0.1 * s) cz = z; }
+    const m = mesh(new THREE.CylinderGeometry(1, 1, 0.065 * s, 22, 1, true), mat); m.scale.set(hw * 1.1, 1, hd * 1.12); m.position.set(T.cx, y, cz); K.on('Hips', m);
+    if (mat2) { const b = mesh(new THREE.BoxGeometry(0.07 * s, 0.07 * s, 0.025 * s), mat2); b.position.set(T.cx, y, cz + hd * 1.12); b.rotation.z = Math.PI / 4; K.on('Hips', b); }
+  };
+  K.helmet = (mat, g = 1.12) => { K.hg = g; const m = mesh(new THREE.SphereGeometry(1, 28, 18), mat); m.scale.set(H.rx * g, H.ry * g, H.rz * g); m.position.set(H.cx, H.cy, H.cz); return K.on('Head', m); };
+  // a patch that hugs the helmet: phi 90° is the front, theta is measured down from the crown
+  K.patch = (phiC, phiHalf, th0, th1, mat, g = 1.035) => {
+    const k = K.hg * g, m = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 8, phiC - phiHalf, phiHalf * 2, th0, th1 - th0), mat);
+    m.scale.set(H.rx * k, H.ry * k, H.rz * k); m.position.set(H.cx, H.cy, H.cz); return K.on('Head', m);
+  };
+  // a point on the helmet: yaw 0 = front, +90° = the wearer's left; dy runs −1 (chin) … +1 (crown)
+  K.headPt = (yaw, dy, out = 0) => { const k = Math.sqrt(Math.max(0, 1 - dy * dy)); return new V3(H.cx + Math.sin(yaw) * k * (H.rx * K.hg + out), H.cy + dy * (H.ry * K.hg + out), H.cz + Math.cos(yaw) * k * (H.rz * K.hg + out)); };
+  // a crest that follows the curve of the helmet from angle a0 (front, negative) to a1 (back)
+  K.crest = (a0, a1, hFn, thick, mat) => {
+    const pts = [], N = 14, rz = H.rz * K.hg, ry = H.ry * K.hg;
+    for (let i = 0; i <= N; i++) { const a = lerp(a0, a1, i / N); pts.push([Math.sin(a) * rz * 0.96, Math.cos(a) * ry * 0.96]); }
+    for (let i = N; i >= 0; i--) { const a = lerp(a0, a1, i / N), hh = hFn(i / N) * s; pts.push([Math.sin(a) * (rz + hh), Math.cos(a) * (ry + hh)]); }
+    const m = poly(pts, thick * s, mat); m.rotation.y = Math.PI / 2; m.position.set(H.cx, H.cy, H.cz); return K.on('Head', m);
+  };
+  return K;
+}
+
+/* ───────────── the cast: five original heroes and one villain ─────────────
+   EMBER   crimson + gold knight, crested helm, long red cape      (throws the punch)
+   BASTION cobalt + white guardian with a great round shield        (blocks the beam)
+   ANVIL   amber heavy robot with a dark head fin
+   VESPER  violet acrobat, horned mask, twin magenta scarf tails    (makes the leap)
+   GALE    teal + white flyer, back wings, halo ring                (flies the charge)
+   THE HOLLOW  steel mask, green hood and cloak, burning green eyes                    */
+const HEROES = [
+  { id: 'ember', model: 'soldier', h: 1.9, suit: 0xc4161c, vNat: 3.9, keys: [[T_GO, 0, 8], [5.8, 0.5, -0.9], [6.9, 0.95, -5.0], [7.55, 0.45, -7.3], [T_HIT, -0.05, -8.95], [9, -0.07, -9.07]] },
+  { id: 'bastion', model: 'xbot', h: 1.86, suit: 0x1f58e0, trim: 0xe8eef7, vNat: 4.0, keys: [[T_GO, -0.95, 8.75], [5.9, -0.35, -1.9], [T_BLOCK, -0.3, -3.3], [7.5, -0.3, -2.8], [9, -0.3, -2.75]] },
+  { id: 'anvil', model: 'robot', h: 2.35, suit: 0xff9a14, vNat: 3.6, keys: [[T_GO, 1.5, 9.9], [5.8, 1.75, 1.6], [7.5, 1.75, -3.4], [8.0, 1.75, -3.9], [9, 1.75, -3.9]] },
+  { id: 'vesper', model: 'xbot', h: 1.66, suit: 0x7b2ce0, trim: 0xff3fae, vNat: 3.6, keys: [[T_GO, 0.95, 8.7], [5.8, 0.2, 1.6], [6.45, -1.3, -1.0], [7.35, 1.3, -5.2], [9, 1.3, -5.3]] },
+  { id: 'gale', model: 'soldier', h: 2.0, suit: 0x10b3a4, vNat: 4.0, keys: [[T_GO, -1.5, 9.9], [5.8, -1.75, -0.5], [7.5, -2.4, -7.0], [8.3, -2.6, -8.3], [9, -2.6, -8.4]] },
+];
+const VILLAIN_Z = -10;
+
+// a path through timed marks, smoothed so nobody starts or stops like a machine
+function makeTrack(keys) {
+  const n = keys.length, tmp = new V3(), cum = [0];
+  for (let i = 1; i < n; i++) cum.push(cum[i - 1] + Math.hypot(keys[i][1] - keys[i - 1][1], keys[i][2] - keys[i - 1][2]));
+  const seg = q => { let i = 1; while (i < n - 1 && keys[i][0] < q) i++; return i; };
+  const raw = (q, out) => {
+    if (q <= keys[0][0]) return out.set(keys[0][1], 0, keys[0][2]);
+    if (q >= keys[n - 1][0]) return out.set(keys[n - 1][1], 0, keys[n - 1][2]);
+    const i = seg(q), a = keys[i - 1], b = keys[i], u = (q - a[0]) / (b[0] - a[0]); return out.set(lerp(a[1], b[1], u), 0, lerp(a[2], b[2], u));
+  };
+  const pos = (q, out) => { out.set(0, 0, 0); for (let k = -2; k <= 2; k++) { raw(q + k * 0.07, tmp); out.add(tmp); } return out.multiplyScalar(0.2); };
+  const dist = q => {
+    if (q <= keys[0][0]) return 0; if (q >= keys[n - 1][0]) return cum[n - 1];
+    const i = seg(q), a = keys[i - 1], b = keys[i]; return lerp(cum[i - 1], cum[i], (q - a[0]) / (b[0] - a[0]));
+  };
+  return { pos, dist };
+}
+
+function makeShield(s, blue, white, steel, navy) {
+  const g = new THREE.Group(), R0 = 0.43 * s, dome = 0.075 * s;
+  const prof = (r0, r1) => { const p = []; for (let i = 0; i <= 6; i++) { const r = lerp(r0, r1, i / 6); p.push(new THREE.Vector2(Math.max(r * R0, 0.0005), dome * (1 - r * r))); } return p; };
+  g.add(mesh(new THREE.LatheGeometry(prof(0, 0.3), 40), white), mesh(new THREE.LatheGeometry(prof(0.3, 0.74), 40), blue), mesh(new THREE.LatheGeometry(prof(0.74, 1), 40), white));
+  const rim = mesh(new THREE.TorusGeometry(R0, 0.014 * s, 8, 44), steel); rim.rotation.x = Math.PI / 2; g.add(rim);
+  const em = poly(triDown(0.075 * s, 0.07 * s), 0.012 * s, navy); em.rotation.x = -Math.PI / 2; em.position.y = dome + 0.004 * s; g.add(em);
+  g.userData.dome = dome; return g;
+}
+function hoodGeometry() {
+  const g = new THREE.SphereGeometry(1, 36, 26), p = g.attributes.position, idx = g.index.array, keep = [], fd = v3(0, -0.28, 1).normalize(), cen = new V3(), q = new V3();
+  for (let i = 0; i < idx.length; i += 3) {
+    cen.set(0, 0, 0); for (let k = 0; k < 3; k++) cen.add(q.fromBufferAttribute(p, idx[i + k]));
+    cen.normalize(); if (cen.dot(fd) < 0.5 && cen.y > -0.86) keep.push(idx[i], idx[i + 1], idx[i + 2]);
+  }
+  g.setIndex(keep);
+  for (let i = 0; i < p.count; i++) { q.fromBufferAttribute(p, i); const up = Math.max(q.y, 0); if (q.z > 0) q.z *= 1.12; else { q.z *= 1.12 + up * 0.3; q.y += up * up * -q.z * 0.22; } p.setXYZ(i, q.x, q.y, q.z); }
+  g.computeVertexNormals(); return g;
+}
+
+const DRESS = {
+  ember(c) {
+    const K = kit(c), s = c.s, T = K.T;
+    const gold = armour(0xf2b22c, 0.5, 0.4), red = armour(0xb01218, 0.2, 0.55), dark = armour(0x2a1a1c, 0.3, 0.6), visor = glowMat(1.5, 0.75, 0.2);
+    K.cuirass(gold);
+    K.badge(poly(chevron(0.075 * s, 0.05 * s, 0.03 * s), 0.02 * s, red), 0.045 * s);
+    K.badge(poly(chevron(0.075 * s, 0.05 * s, 0.03 * s), 0.02 * s, red), -0.012 * s);
+    for (const side of SIDES) { K.pauldron(side, gold, 1.25, red); K.bracer(side, gold); K.fist(side, gold, 1.1); K.greave(side, gold); }
+    K.belt(dark, gold);
+    K.helmet(gold);
+    K.patch(Math.PI / 2, 0.8, 1.3, 1.58, visor); K.patch(Math.PI / 2, 0.13, 1.55, 2.3, visor);
+    K.crest(-0.75, 2.1, u => 0.012 + 0.105 * Math.sin(Math.PI * u), 0.03, red);
+    const y = K.shY + 0.035 * s, z = K.back - 0.015 * s;
+    c.capeL = anchor(c, 'Spine2', T.cx + T.hw * 0.95, y, z); c.capeR = anchor(c, 'Spine2', T.cx - T.hw * 0.95, y, z);
+    c.cape = makeCloth(8, 12, fabric(0xa8101a));
+  },
+  bastion(c) {
+    const K = kit(c), s = c.s, P = c.P;
+    const white = armour(0xe9eef6, 0.25, 0.42), blue = armour(0x1b4fd6, 0.25, 0.45), steel = armour(0x9aa6b4, 0.7, 0.35), navy = armour(0x0d2a78, 0.2, 0.5), visor = glowMat(0.35, 1.25, 1.6);
+    K.cuirass(white);
+    K.badge(mesh(new THREE.TorusGeometry(0.05 * s, 0.013 * s, 8, 28), blue), 0.03 * s);
+    const dot = mesh(new THREE.CylinderGeometry(0.022 * s, 0.022 * s, 0.02 * s, 16), blue); dot.rotation.x = Math.PI / 2; K.badge(dot, 0.03 * s);
+    for (const side of SIDES) { K.pauldron(side, white, 1.05, blue); K.fist(side, white); K.greave(side, white); }
+    K.bracer('Right', white);
+    K.belt(navy, steel);
+    K.helmet(white);
+    K.patch(Math.PI / 2, 0.85, 1.3, 1.6, visor);
+    K.crest(-1.0, 2.3, () => 0.022, 0.055, blue);
+    for (const sg of [1, -1]) { const e = mesh(new THREE.CylinderGeometry(0.036 * s, 0.036 * s, 0.03 * s, 16), blue); e.rotation.z = Math.PI / 2; e.position.copy(K.headPt(sg * Math.PI / 2, -0.05)); K.on('Head', e); }
+    // the shield rides on the left forearm; its face direction is remembered so the arm can be rolled to present it
+    const A = P.LeftForeArm, Bp = P.LeftHand, r = K.bracer('Left', white);
+    const sh = makeShield(s, blue, white, steel, navy); sh.position.copy(A).lerp(Bp, 0.5); sh.position.y += r * 1.5 + 0.035 * s;
+    K.on('LeftForeArm', sh); c.shield = sh;
+    c.shieldN = new V3(0, 1, 0).applyQuaternion(c.B.LeftForeArm.getWorldQuaternion(new THREE.Quaternion()).invert());
+  },
+  vesper(c) {
+    const K = kit(c), s = c.s, P = c.P, T = K.T;
+    const mag = armour(0xff3fae, 0.2, 0.45), vio = armour(0x4b1a9c, 0.25, 0.5), lens = glowMat(1.7, 0.45, 1.1), silk = fabric(0xff3fae);
+    for (const side of SIDES) {
+      const sg = side === 'Left' ? 1 : -1, A = P[side + 'ForeArm'], len = A.distanceTo(P[side + 'Hand']);
+      K.pauldron(side, mag, 0.72); K.greave(side, vio);
+      const r = K.bracer(side, vio, 0.95);
+      const fin = poly([[sg * 0.05 * len, r], [sg * 0.9 * len, r], [sg * -0.3 * len, r + 0.13 * s]], 0.014 * s, mag); fin.position.copy(A); K.on(side + 'ForeArm', fin);
+    }
+    K.belt(mag, null);
+    K.helmet(vio, 1.07);
+    K.patch(Math.PI / 2 - 0.42, 0.24, 1.22, 1.52, lens); K.patch(Math.PI / 2 + 0.42, 0.24, 1.22, 1.52, lens);
+    for (const sg of [1, -1]) {
+      const horn = mesh(new THREE.ConeGeometry(0.032 * s, 0.34 * s, 10), mag), dir = v3(sg * 0.42, 0.72, -0.55).normalize();
+      horn.quaternion.setFromUnitVectors(Y_AX, dir); horn.position.copy(K.headPt(sg * 1.15, 0.45)).addScaledVector(dir, 0.13 * s); K.on('Head', horn);
+    }
+    K.badge(poly(crescent(0.06 * s), 0.014 * s, mag), 0.03 * s, 0.004);
+    const collar = mesh(new THREE.TorusGeometry(0.075 * s, 0.028 * s, 8, 20), silk); collar.rotation.x = Math.PI / 2; collar.position.set(T.cx, P.Neck.y + 0.03 * s, P.Neck.z); K.on('Neck', collar);
+    const y = P.Neck.y + 0.02 * s, z = K.back - 0.012 * s;
+    c.tails = [1, -1].map((sg, j) => ({ cloth: makeCloth(3, 12, silk), a0: anchor(c, 'Spine2', T.cx + sg * 0.065 * s + 0.045 * s, y, z), a1: anchor(c, 'Spine2', T.cx + sg * 0.065 * s - 0.045 * s, y, z), seed: 1.3 + j * 2.1 }));
+  },
+  gale(c) {
+    const K = kit(c), s = c.s, P = c.P, T = K.T, H = K.H;
+    const white = armour(0xedf5f5, 0.3, 0.4), teal = armour(0x0c8f84, 0.3, 0.45), cyan = glowMat(0.5, 1.7, 1.9), visor = glowMat(0.4, 1.3, 1.45);
+    K.cuirass(white);
+    K.badge(poly(diamond(0.04 * s, 0.06 * s), 0.02 * s, cyan), 0.03 * s);
+    for (const side of SIDES) { K.pauldron(side, white, 1.1, teal); K.bracer(side, white); K.fist(side, white); K.greave(side, white); }
+    K.belt(teal, white);
+    K.helmet(white);
+    K.patch(Math.PI / 2, 0.95, 1.22, 1.62, visor);
+    K.crest(-1.15, 0.35, u => 0.01 + 0.17 * Math.pow(Math.sin(Math.PI * u), 2), 0.024, teal);
+    const halo = new THREE.Mesh(new THREE.TorusGeometry(0.19 * s, 0.011 * s, 8, 44), cyan); halo.position.set(H.cx, H.cy + 0.03 * s, H.cz - H.rz * K.hg - 0.09 * s); K.on('Head', halo);
+    const wing = sg => [[0, 0], [0.10, 0.16], [0.50, 0.50], [0.60, 0.43], [0.30, 0.06], [0.46, -0.10], [0.40, -0.16], [0.22, -0.06], [0.30, -0.30], [0.23, -0.33], [0.04, -0.12]].map(p => [p[0] * sg * s, p[1] * s]);
+    c.wings = [1, -1].map(sg => {
+      const pv = new THREE.Group(); pv.position.set(T.cx + sg * 0.06 * s, P.Spine2.y + 0.05 * s, K.back - 0.035 * s);
+      const g = new THREE.Group(); g.add(poly(wing(sg), 0.018 * s, white)); pv.add(g); K.on('Spine2', pv); return { g, sg };
+    });
+    const jet = addMat(0.4, 1.5, 1.7, 0.6);
+    c.jets = SIDES.map(side => { const F = P[side + 'Foot'], j = new THREE.Mesh(new THREE.ConeGeometry(0.045 * s, 0.3 * s, 10, 1, true), jet); j.rotation.x = Math.PI; j.position.set(F.x, F.y - 0.2 * s, F.z + 0.03 * s); return K.on(side + 'Foot', j); });
+    c.jetMat = jet;
+  },
+  anvil(c) {       // the robot keeps its own body; it gets a head fin, shoulder caps and a chest badge
+    const hb = c.B.Head; if (!hb) return;
+    const Hh = c.def.h, hp = new V3().setFromMatrixPosition(hb.matrixWorld), he = ext(c, hp.y + 0.02 * Hh, 99, 9); if (!he) return;
+    const dark = armour(0x23272e, 0.5, 0.5), amber = glowMat(1.6, 0.8, 0.15);
+    const cx = (he.x0 + he.x1) / 2, cz = (he.z0 + he.z1) / 2, hw = Math.min((he.x1 - he.x0) / 2, 0.3 * Hh), hd = Math.min((he.z1 - he.z0) / 2, 0.3 * Hh), hh = Math.min(he.y1 - hp.y, 0.5 * Hh);
+    const fin = poly([[-hd * 0.85, 0], [-hd * 0.25, hh * 0.4], [hd * 0.95, hh * 0.24], [hd * 0.8, 0]], 0.06 * hw + 0.02 * Hh, dark); fin.rotation.y = Math.PI / 2; fin.position.set(cx, he.y1 - 0.012 * Hh, cz); attach(hb, fin);
+    for (const sd of ['L', 'R']) {
+      const ab = findBone(c.model, new RegExp('UpperArm.?' + sd + '$', 'i')) || findBone(c.model, new RegExp('Shoulder.?' + sd + '$', 'i')); if (!ab) continue;
+      const ap = new V3().setFromMatrixPosition(ab.matrixWorld), cap = mesh(new THREE.SphereGeometry(1, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2), dark);
+      cap.scale.set(0.085 * Hh, 0.07 * Hh, 0.09 * Hh); cap.position.set(ap.x, ap.y + 0.015 * Hh, ap.z); attach(ab, cap);
+    }
+    const tb = hb.parent && hb.parent.parent && hb.parent.parent.isBone ? hb.parent.parent : (hb.parent && hb.parent.isBone ? hb.parent : null);
+    const te = ext(c, hp.y - 0.3 * Hh, hp.y - 0.1 * Hh, hw * 0.8);
+    if (tb && te) {
+      const y = hp.y - 0.19 * Hh, ring = mesh(new THREE.CylinderGeometry(0.06 * Hh, 0.06 * Hh, 0.02 * Hh, 6), dark), core = new THREE.Mesh(new THREE.CylinderGeometry(0.03 * Hh, 0.03 * Hh, 0.03 * Hh, 6), amber);
+      ring.rotation.x = Math.PI / 2; ring.position.set(cx, y, te.z1 + 0.004 * Hh); attach(tb, ring);
+      core.rotation.x = Math.PI / 2; core.position.set(cx, y, te.z1 + 0.006 * Hh); attach(tb, core);
+    }
+  },
+};
+
+function dressVillain(c) {
+  const K = kit(c), s = c.s, P = c.P, T = K.T, H = K.H;
+  const steel = armour(0xb4bcc2, 0.9, 0.3), gun = armour(0x2b3034, 0.6, 0.45), dark = armour(0x14181a, 0.4, 0.55), cloth = fabric(0x1c7a3c);
+  steel.envMapIntensity = 0.9;
+  const eye = glowMat(0.5, 3.2, 1.1); c.eyeMat = eye;
+  K.cuirass(gun, 1.1);
+  K.badge(poly(triDown(0.05 * s, 0.045 * s), 0.02 * s, glowMat(0.2, 1.1, 0.42)), 0.03 * s);
+  K.pauldron('Right', gun, 1.2, dark);
+  const spike = mesh(new THREE.ConeGeometry(0.03 * s, 0.16 * s, 8), gun), sd = v3(-0.55, 0.83, 0).normalize();
+  spike.quaternion.setFromUnitVectors(Y_AX, sd); spike.position.set(P.RightArm.x - 0.05 * s, P.RightArm.y + 0.1 * s, P.RightArm.z).addScaledVector(sd, 0.05 * s); K.on('RightArm', spike);
+  K.bracer('Right', gun, 1.1); K.fist('Right', gun); K.belt(dark, steel);
+  for (const side of SIDES) K.greave(side, gun);
+  // the mask: a steel faceplate with an angry brow, slit eyes, a nose ridge and cheek vents
+  K.hg = 1.08;
+  const plate = mesh(new THREE.SphereGeometry(1, 30, 18, Math.PI / 2 - 1.1, 2.2, 0.7, 1.8), steel);
+  plate.scale.set(H.rx * K.hg, H.ry * K.hg, H.rz * K.hg); plate.position.set(H.cx, H.cy, H.cz); K.on('Head', plate);
+  for (const sg of [1, -1]) {
+    const brow = mesh(new THREE.BoxGeometry(H.rx * 0.85, 0.022 * s, 0.03 * s), dark); brow.position.copy(K.headPt(sg * 0.42, 0.3, 0.004 * s)); brow.rotation.set(0, sg * 0.38, sg * 0.3); K.on('Head', brow);
+    const e = new THREE.Mesh(orbGeo, eye); e.scale.set(0.036 * s, 0.011 * s, 0.012 * s); e.position.copy(K.headPt(sg * 0.42, 0.13, 0)); e.rotation.set(0, sg * 0.38, sg * 0.3); K.on('Head', e);
+    for (let i = 0; i < 3; i++) { const v = mesh(new THREE.BoxGeometry(0.04 * s, 0.008 * s, 0.012 * s), dark); v.position.copy(K.headPt(sg * 0.62, -0.28 - i * 0.14, 0.001 * s)); v.rotation.y = sg * 0.62; K.on('Head', v); }
+  }
+  const ridge = mesh(new THREE.BoxGeometry(0.016 * s, H.ry * 0.75, 0.02 * s), gun); ridge.position.copy(K.headPt(0, -0.3, -0.002 * s)); K.on('Head', ridge);
+  const chin = mesh(new THREE.BoxGeometry(H.rx * 0.7, 0.03 * s, 0.03 * s), gun); chin.position.copy(K.headPt(0, -0.78, 0)); K.on('Head', chin);
+  c.maskPt = new THREE.Object3D(); c.maskPt.position.copy(K.headPt(0, -0.05, 0.01 * s)); K.on('Head', c.maskPt);
+  // the hood moves with the head; the cloak below it is live cloth
+  const hood = mesh(hoodGeometry(), cloth); hood.scale.set(H.rx * 1.5, H.ry * 1.46, H.rz * 1.42); hood.position.set(H.cx, H.cy + 0.012 * s, H.cz - 0.012 * s); K.on('Head', hood);
+  c.neckA = anchor(c, 'Spine2', T.cx, P.Neck.y + 0.03 * s, P.Neck.z - 0.01 * s);
+  c.cloak = makeCloth(30, 14, cloth); c.shW = K.shX + 0.08 * s;
+  // the hand that throws the beam
+  const dH = P.RightHand.clone().sub(P.RightForeArm).normalize();
+  c.emit = new THREE.Object3D(); c.emit.position.copy(P.RightHand).addScaledVector(dH, 0.2 * s); attach(c.B.RightHand, c.emit);
+  c.orb = new THREE.Mesh(orbGeo, glowMat(0.8, 2.4, 1.2)); c.orb.scale.setScalar(0.0001); c.emit.add(c.orb);
+  c.armLen = P.RightArm.distanceTo(P.RightForeArm) + P.RightForeArm.distanceTo(P.RightHand);
+}
+
+/* ───────────── cloth: capes, scarf tails and the cloak are reshaped every frame ───────────── */
+const WIND = v3(0.1, 0, 0.3);
+const _A = new V3(), _Bv = new V3(), _side = new V3(), _trail = new V3(), _wt = new V3();
+// hangs a strip of cloth between two anchors; it streams out behind as the wearer picks up speed
+function drape(cloth, a0, a1, c, o, vx, vy, vz, t) {
+  a0.getWorldPosition(_A); a1.getWorldPosition(_Bv);
+  _side.copy(_Bv).sub(_A); const w = _side.length() || 1e-3; _side.divideScalar(w);
+  _trail.copy(c.fwd).multiplyScalar(-0.6).add(_wt.set(-vx, 0, -vz).multiplyScalar(0.5)).add(WIND); _trail.y = 0;
+  if (_trail.lengthSq() < 1e-4) _trail.copy(c.fwd).multiplyScalar(-1); _trail.normalize();
+  const k = sat(o.k0 + Math.hypot(vx, vz) / 5.0), thMax = Math.max(0.08, k * 1.2 + Math.max(-0.25, Math.min(0.45, -vy * 0.12)));
+  const om = 2.6 + 8 * k, amp = (0.03 + 0.06 * k) * o.len;
+  cloth.shape((u, v, out) => {
+    const th = thMax * (0.6 + 0.4 * v) + 0.04 * Math.sin(t * 1.7 + o.seed + u * 2), cs = Math.cos(th), sn = Math.sin(th), d = o.len * v;
+    const wave = (Math.sin(v * 5.2 - t * om + u * 2.4 + o.seed) + 0.4 * Math.sin(v * 11 - t * om * 1.6 + u * 5.1 + o.seed * 2)) * amp * v;
+    const along = w * u + (u - 0.5) * o.spread * v, back = sn * d + cs * wave;
+    out.set(_A.x + _side.x * along + _trail.x * back, _A.y + _side.y * along - cs * d + sn * wave, _A.z + _side.z * along + _trail.z * back);
+    if (out.y < 0.04) out.y = 0.04;
+  });
+}
+// the villain's cloak: a wide mantle off the shoulders, open at the front, thrown back off his right arm
+function shapeCloak(c, t, flare, vx, vz) {
+  const s = c.s, yaw = c.root.rotation.y, sy = Math.sin(yaw), cy = Math.cos(yaw); c.neckA.getWorldPosition(_A);
+  const bx = c.root.position.x, bz = c.root.position.z, top = _A.y, th0 = 0.45, th1 = Math.PI * 2 - 1.3;
+  const rT = c.shW * 0.5, rS = c.shW * 1.14, gust = 0.5 + 0.5 * Math.sin(t * 1.3);
+  const tx = -vx * 0.16 + 0.05 * gust, tz = -vz * 0.16 - 0.1 * gust;
+  c.cloak.shape((u, v, o) => {
+    const th = lerp(th0, th1, u);
+    const r = rT + (rS - rT) * smooth(0, 0.07, v) + 0.31 * s * v + (Math.sin(th * 3 + t * 2.6 + v * 5) * 0.035 + Math.sin(th * 7 - t * 3.7 + v * 3) * 0.016) * v * (1 + 2.2 * flare) * s;
+    const lx = Math.sin(th) * r * 1.1, lz = Math.cos(th) * r * 0.74 - 0.02 * s, cx = lerp(_A.x, bx, v), cz = lerp(_A.z, bz, v);
+    o.set(cx + lx * cy + lz * sy + tx * v * v, Math.max(0.05, top - v * (top - 0.05)), cz - lx * sy + lz * cy + tz * v * v);
+  });
+}
+
+/* ───────────── build ───────────── */
+let heroes = [], villain = null, beam = null, ready = false;
+const IMPACT = v3(0, 1.86, -9.88), IMPACT0 = v3(0, 1.86, -9.88), EMIT = v3(-0.25, 1.5, -9.4), HITP = v3(-0.3, 1.25, -3.8), HITN = v3(0, 0, -1);
+function makeActionParticles() {
+  const tp = new V3(), runners = [[0, 7.5], [1, 6.25], [2, 7.9], [3, 6.4]];
+  // dust kicked up by sprinting feet (small and low: it never veils a body)
+  makeParticles({ count: 220, color: [0.42, 0.33, 0.29], opacity: 0.13, grow: 2.4, drag: 1.3, soft: 1.3, warp: true,
+    init: i => { const [h, end] = runners[i % 4], b = T_GO + 0.25 + R() * (end - T_GO - 0.25); heroes[h].track.pos(b, tp); return { o: [tp.x + (R() - 0.5) * 0.5, 0.1, tp.z + 0.2 + (R() - 0.5) * 0.4], v: [(R() - 0.5) * 1.2, 0.4 + R() * 0.9, 0.6 + R() * 1.2], birth: b, life: 0.7 + R() * 0.7, size: 0.3 + R() * 0.35 }; } });
+  // the shield-bearer's skid
+  makeParticles({ count: 40, color: [0.45, 0.36, 0.32], opacity: 0.16, grow: 2.6, drag: 1.5, soft: 1.3, warp: true,
+    init: () => { const b = 6.02 + R() * 0.4; heroes[1].track.pos(b, tp); return { o: [tp.x + (R() - 0.5) * 0.5, 0.08, tp.z - 0.2 + (R() - 0.5) * 0.3], v: [(R() - 0.5) * 1.6, 0.3 + R() * 0.6, -0.8 - R() * 1.4], birth: b, life: 0.6 + R() * 0.6, size: 0.3 + R() * 0.3 }; } });
+  // green sparks sheeting off the shield
+  makeParticles({ count: 420, additive: true, color: [1.6, 4.2, 2.4], gravity: 9, drag: 0.8, bounce: true, fadeIn: 0.01, warp: true,
+    init: () => { const b = T_BLOCK + R() * (T_HIT - T_BLOCK - 0.05); heroes[1].track.pos(b, tp); const a = R() * 6.28, sp = 2 + R() * 6; return { o: [tp.x, 1.25 * heroes[1].s, tp.z - 0.5], v: [Math.cos(a) * sp, Math.sin(a) * sp + 1.5, -0.5 - R() * 3], birth: b, life: 0.35 + R() * 0.6, size: 0.025 + R() * 0.04 }; } });
+  // the punch: one hard burst of sparks, played in slow motion
+  makeParticles({ count: 260, additive: true, color: [4.2, 2.7, 1.2], gravity: 6, drag: 1.2, fadeIn: 0.01, warp: true,
+    init: () => { const a = R() * 6.28, y = R() * 2 - 1, q = Math.sqrt(1 - y * y), sp = 2 + R() * 8; return { o: [IMPACT0.x, IMPACT0.y, IMPACT0.z], v: [Math.cos(a) * q * sp, y * sp + 1, -Math.abs(Math.sin(a) * q) * sp * 0.8 + 1.2], birth: T_HIT + R() * 0.02, life: 0.14 + R() * 0.24, size: 0.025 + R() * 0.045 }; } });
+  // a few green motes rising round the villain
+  makeParticles({ count: 60, loop: true, additive: true, color: [0.4, 2.6, 0.9], turb: 0.3,
+    init: () => { const a = R() * 6.28, r = 0.4 + R() * 1.4; return { o: [Math.sin(a) * r, R() * 0.4, VILLAIN_Z + Math.cos(a) * r], v: [(R() - 0.5) * 0.2, 0.5 + R() * 1.0, (R() - 0.5) * 0.2], birth: R() * 6, life: 1.6 + R() * 2.4, size: 0.018 + R() * 0.03 }; } });
+}
+async function build() {
+  const [gs, gx, gr] = await Promise.all([loadGLB('Soldier.glb'), loadGLB('Xbot.glb'), loadGLB('RobotExpressive/RobotExpressive.glb')]);
+  const SRC = { soldier: prep(gs, Math.PI), xbot: prep(gx, 0), robot: prep(gr, 0) };
+
+  villain = makeChar(SRC.xbot, { id: 'villain', model: 'xbot', h: 1.98, suit: 0x16191b, trim: 0x0f3a22 });
+  try { dressVillain(villain); villain.ok = true; } catch (e) { console.warn('villain costume', e); }
+  villain.root.position.set(0, 0, VILLAIN_Z);
+  play(villain.act.idle, 1, T_HIT * 0.8); evalClips(villain); villain.root.updateMatrixWorld(true);   // his stance at the moment of the punch
+  if (villain.maskPt) villain.maskPt.getWorldPosition(IMPACT0); IMPACT.copy(IMPACT0);
+
+  heroes = HEROES.map(def => {
+    const c = makeChar(SRC[def.model], def);
+    try { DRESS[def.id](c); c.ok = true; } catch (e) { console.warn(def.id + ' costume', e); }
+    return c;
+  });
+  // the leader's last mark is set from where the mask really is, so the fist arrives on it
+  HEROES[0].keys[4][2] = IMPACT0.z + 0.86 * heroes[0].s; HEROES[0].keys[5][2] = HEROES[0].keys[4][2] - 0.12;
+  heroes.forEach(c => { c.track = makeTrack(c.def.keys); });
+  makeActionParticles();
+  beam = makeBeam([0.2, 1.0, 0.45]);
+  ready = true;
+}
+
+/* ───────────── performance: every pose is a pure function of time ───────────── */
+const _p = new V3(), _p2 = new V3(), _t1 = new V3(), _t2 = new V3(), _t3 = new V3(), _pole = new V3();
+function rel(out, base, c, f, l, u) { out.copy(base).addScaledVector(c.fwd, f).addScaledVector(c.left, l); out.y += u; return out; }
+function dirv(out, c, f, l, u) { return out.set(0, u, 0).addScaledVector(c.fwd, f).addScaledVector(c.left, l); }
+
+function updateVillain(tau, t) {
+  const c = villain, s = c.s, B = c.B, dh = Math.max(0, tau - T_HIT);
+  const kR = 1 - Math.exp(-dh * 6), kH = 1 - Math.exp(-dh * 28), firing = tau >= T_FIRE && tau < T_HIT;
+  const yaw = 0.3 * kR;
+  c.fwd.set(Math.sin(yaw), 0, Math.cos(yaw)); c.left.set(Math.cos(yaw), 0, -Math.sin(yaw));
+  c.root.position.set(-0.12 * kR, 0, VILLAIN_Z - 0.7 * kR); c.root.rotation.y = yaw;
+  c.lean.rotation.x = -0.34 * kR + (firing ? 0.06 : 0) * smooth(T_FIRE, T_BLOCK, tau);
+  play(c.act.idle, 1, t * 0.8); evalClips(c); c.root.updateMatrixWorld(true);
+  if (c.ok) {
+    // chin sinks then lifts through the close-up; the head snaps round when the punch lands
+    twist(B.Head, c.left, lerp(0.14, -0.06, smooth(T_LINE, 3.7, t)) - 0.5 * kH);
+    twist(B.Head, Y_AX, 0.6 * kH);
+    twist(B.Spine2, c.left, -0.2 * kR);
+    const wA = smooth(5.3, 5.8, tau) * (1 - smooth(T_HIT, T_HIT + 0.06, tau));
+    if (wA > 0.001) {
+      wp(B.RightArm, _t1);
+      heroes[1].track.pos(tau, _t3); _t3.y = 1.25 * heroes[1].s; _t3.z -= 0.45;
+      _t3.sub(_t1).normalize();                                             // aim: at the shield
+      const thrust = smooth(6.0, T_FIRE, tau), jit = firing ? 0.012 : 0;
+      rel(_t2, _t1, c, 0.12 * s, -0.1 * s, -0.3 * s);                       // gathered low at the hip…
+      _t2.lerp(_t3.multiplyScalar(c.armLen * 0.93).add(_t1), thrust);       // …then thrust straight out
+      _t2.x += Math.sin(t * 67) * jit; _t2.y += Math.sin(t * 53 + 1) * jit;
+      armIK(c, 'Right', _t2, dirv(_pole, c, 0, -0.7, -0.7), wA);
+    }
+    c.root.updateMatrixWorld(true);
+    c.maskPt.getWorldPosition(IMPACT); c.emit.getWorldPosition(EMIT);
+    const vz = -0.7 * 6 * Math.exp(-dh * 6) * (dh > 0 ? 1 : 0);
+    shapeCloak(c, t, kR + (firing ? 0.25 : 0), 0, vz);
+    const ef = (0.4 + 0.75 * smooth(2.5, 3.4, t)) * (0.86 + 0.14 * Math.sin(t * 9) * Math.sin(t * 23 + 1)) * (dh > 0 ? 0.55 + 0.45 * Math.sin(t * 55) : 1);
+    c.eyeMat.color.setRGB(0.5 * ef, 3.2 * ef, 1.1 * ef);
+    c.orb.scale.setScalar(Math.max(0.0001, tau < T_HIT ? (0.07 * smooth(5.4, 6.1, tau) + (firing ? 0.04 : 0)) * (1 + 0.15 * Math.sin(t * 44)) : 0));
+  } else { IMPACT.set(c.root.position.x, 1.86, c.root.position.z + 0.12); EMIT.set(c.root.position.x - 0.25, 1.5, c.root.position.z + 0.6); }
+  villainLight.position.set(c.root.position.x + 0.25, 1.0, c.root.position.z + 1.2);
+  villainLight.intensity = 3 + 0.6 * Math.sin(t * 7) + (firing ? 1.5 : 0);
+}
+
+function updateHero(c, i, tau, t) {
+  const d = c.def, s = c.s, B = c.B, id = d.id;
+  c.track.pos(tau, _p); c.track.pos(tau + 0.04, _p2);
+  const vx = (_p2.x - _p.x) / 0.04, vz = (_p2.z - _p.z) / 0.04, sp = Math.hypot(vx, vz);
+  let rw = sat((sp - 0.25) / 1.8), y = 0, vy = 0, pitch = 0.05 * rw, pose = 0, runT = c.track.dist(tau) / d.vNat, air = 0, fly = 0, brace = 0;
+  if (id === 'ember') {                       // sprint → lunging leap → punch
+    const u = sat((tau - 7.55) / 0.78); y = 0.5 * Math.sin(Math.PI * u); vy = u > 0 && u < 1 ? 2.0 * Math.cos(Math.PI * u) : 0;
+    air = bump(7.5, 7.68, 8.28, 8.42, tau); pitch += 0.4 * air; rw = Math.max(rw, air);
+    runT = c.track.dist(Math.min(tau, 7.55)) / d.vNat + Math.max(0, tau - 7.55) * 0.35;
+  } else if (id === 'bastion') {              // sprint → skid → brace behind the shield
+    brace = smooth(6.0, 6.3, tau); pose = 0.8 * brace; rw *= 1 - brace;
+    pitch += 0.2 * brace - 0.12 * bump(T_BLOCK, T_BLOCK + 0.05, T_BLOCK + 0.1, T_BLOCK + 0.45, tau);
+  } else if (id === 'vesper') {               // low prowl → sprint → long diving leap → crouched landing
+    const u = sat((tau - 6.45) / 0.9); y = 2.1 * Math.sin(Math.PI * u); vy = u > 0 && u < 1 ? 7.3 * Math.cos(Math.PI * u) : 0;
+    fly = bump(6.4, 6.6, 7.2, 7.4, tau); pitch += 0.75 * fly; rw = Math.max(rw, fly);
+    pose = Math.max(lerp(0.3 * (1 - smooth(T_GO, 3.9, tau)), 0.55, fly), 0.85 * smooth(7.3, 7.5, tau));
+    runT = c.track.dist(Math.min(tau, 6.45)) / d.vNat + Math.max(0, tau - 6.45) * 0.3;
+  } else if (id === 'gale') {                 // hovers in the line-up, then flies the charge
+    fly = smooth(T_GO, 4.4, tau); y = 0.45 + 1.35 * fly + 0.5 * smooth(5.6, 7.0, tau) + 0.06 * Math.sin(t * 1.7);
+    pitch = 0.04 + 1.0 * fly * (1 - 0.45 * smooth(7.4, 8.2, tau)); rw = 0;
+  }
+  const yaw = Math.atan2(vx, Math.min(vz, -1.5));
+  c.fwd.set(Math.sin(yaw), 0, Math.cos(yaw)); c.left.set(Math.cos(yaw), 0, -Math.sin(yaw));
+  c.root.position.set(_p.x, y, _p.z); c.root.rotation.y = yaw; c.lean.rotation.x = pitch;
+  // clips cross-fade on smooth weights: idle ↔ run ↔ crouch
+  const wPose = c.act.pose ? pose : 0, wRun = c.act.run ? (1 - wPose) * rw : 0;
+  play(c.act.idle, 1 - wPose - wRun, t * 0.9 + i * 0.7); play(c.act.run, wRun, runT + i * 0.13); play(c.act.pose, wPose, 0.08);
+  evalClips(c); c.root.updateMatrixWorld(true);
+
+  if (c.ok && id === 'ember') {
+    const w = smooth(7.42, 7.6, tau);
+    if (w > 0.001) {
+      const tw = lerp(-0.45, 0.55, smooth(7.95, T_HIT, tau));               // shoulders wind back, then drive through
+      twist(B.Spine1, Y_AX, tw * 0.5 * w); twist(B.Spine2, Y_AX, tw * 0.5 * w); twist(B.Head, c.left, -0.2 * air);
+      const k = Math.pow(sat((tau - 7.96) / (T_HIT - 7.96)), 1.6);
+      wp(B.RightArm, _t1);
+      rel(_t2, _t1, c, -0.2 * s, -0.06 * s, 0.07 * s);                      // fist cocked beside the helmet
+      _t3.copy(IMPACT).sub(_t1).normalize().multiplyScalar(-0.16 * s).add(IMPACT);   // wrist stops a fist short of the mask
+      _t2.lerp(_t3, k);
+      armIK(c, 'Right', _t2, dirv(_pole, c, -0.5, -0.5, -0.7), w);
+      wp(B.LeftArm, _t1);
+      rel(_t2, _t1, c, (0.2 - 0.25 * k) * s, -0.05 * s, -0.12 * s);         // guard hand pulls back as the punch goes
+      armIK(c, 'Left', _t2, dirv(_pole, c, -0.2, 0.6, -0.8), w * 0.9);
+    }
+  } else if (c.ok && id === 'bastion') {
+    const jolt = bump(T_BLOCK, T_BLOCK + 0.04, T_BLOCK + 0.08, T_BLOCK + 0.4, tau), on = tau >= T_BLOCK && tau < T_HIT ? 1 : 0;
+    wp(B.Spine2, _t1);
+    rel(_t2, _t1, c, (0.3 + 0.1 * brace - 0.07 * jolt) * s, (0.1 - 0.16 * brace) * s, (-0.02 + 0.03 * brace) * s);
+    _t2.x += Math.sin(t * 61) * 0.008 * on; _t2.y += Math.sin(t * 47 + 2) * 0.008 * on;
+    armIK(c, 'Left', _t2, dirv(_pole, c, 0.1, 0.7, -0.7), 1);
+    if (c.shieldN) {                                                         // roll the forearm so the shield faces the threat
+      _t3.copy(c.fwd); if (brace > 0.5) { wp(B.LeftForeArm, _t1); _t3.copy(EMIT).sub(_t1).normalize(); }
+      faceTwist(B.LeftForeArm, B.LeftHand, c.shieldN, _t3, 1);
+    }
+  } else if (c.ok && id === 'vesper') {
+    if (fly > 0.01) {
+      twist(B.Head, c.left, -0.4 * fly);
+      for (const side of SIDES) { const sg = side === 'Left' ? 1 : -1; wp(B[side + 'Arm'], _t1); rel(_t2, _t1, c, -0.3 * s, sg * 0.28 * s, 0.05 * s); armIK(c, side, _t2, dirv(_pole, c, -0.8, sg * 0.3, 0.3), fly); }
+    }
+  } else if (c.ok && id === 'gale') {
+    if (fly > 0.01) {
+      twist(B.Neck, c.left, -0.35 * fly); twist(B.Head, c.left, -0.45 * fly);
+      wp(B.RightArm, _t1); rel(_t2, _t1, c, 0.5 * s, 0.05 * s, 0.1 * s); armIK(c, 'Right', _t2, dirv(_pole, c, 0, -0.6, -0.8), fly);
+    }
+    c.wings.forEach((w, j) => { w.g.rotation.y = w.sg * (0.45 + 0.22 * fly + 0.06 * Math.sin(t * (2.2 + 9 * fly) + j)); });
+    c.jetMat.opacity = 0.3 + 0.3 * fly + 0.1 * Math.sin(t * 40);
+  }
+  c.root.updateMatrixWorld(true);
+  if (c.cape) drape(c.cape, c.capeL, c.capeR, c, { len: 1.22 * s, spread: 0.55 * s, k0: 0.13, seed: 0.4 }, vx, vy, vz, t);
+  if (c.tails) for (const tl of c.tails) drape(tl.cloth, tl.a0, tl.a1, c, { len: 0.95 * s, spread: 0.02, k0: 0.2, seed: tl.seed }, vx, vy, vz, t);
+}
+
+function updateFx(tau, t) {
+  const b = heroes[1], on = tau >= T_FIRE && tau < T_HIT, grow = on ? smooth(T_FIRE, T_BLOCK, tau) : 0, struck = on && tau >= T_BLOCK;
+  if (b.shield) { b.shield.getWorldPosition(HITP); HITN.set(0, 1, 0).transformDirection(b.shield.matrixWorld); HITP.addScaledVector(HITN, b.shield.userData.dome + 0.012); }
+  else { HITP.copy(b.root.position); HITP.y += 1.25; HITP.z -= 0.45; HITN.set(0, 0, -1); }
+  setBeam(beam, EMIT, HITP, grow, 0.11 * (1 + 0.15 * Math.sin(t * 47)), t);
+  const f = 0.8 + 0.2 * Math.sin(t * 71) * Math.sin(t * 43);
+  splash.visible = struck;
+  if (struck) { splash.position.copy(HITP).addScaledVector(HITN, 0.03); splash.quaternion.copy(camera.quaternion); splash.scale.setScalar(0.95 * f); splash.material.uniforms.uI.value = 0.9 * f; splash.material.uniforms.uSeed.value = t * 9; }
+  beamLight.position.copy(HITP).addScaledVector(HITN, 0.55); beamLight.intensity = struck ? 2.2 * f : 0;
+  // the punch: a short star and ring at the point of contact, on the real clock so they pop during the freeze
+  const dt = t - T_HIT, live = t < T_END;
+  hitStar.visible = live && dt >= 0 && dt < 0.3;
+  if (hitStar.visible) { const k = dt / 0.3; hitStar.position.copy(IMPACT0); hitStar.quaternion.copy(camera.quaternion); hitStar.scale.setScalar(lerp(0.35, 1.2, 1 - (1 - k) * (1 - k))); hitStar.material.uniforms.uI.value = Math.pow(1 - k, 1.5); hitStar.material.uniforms.uSeed.value = 2.0; }
+  hitRing.visible = live && dt >= 0 && dt < 0.5;
+  if (hitRing.visible) { const k = dt / 0.5; hitRing.position.copy(IMPACT0); hitRing.quaternion.copy(camera.quaternion); hitRing.scale.setScalar(0.15 + 1.5 * (1 - (1 - k) * (1 - k))); hitRing.material.opacity = 0.55 * (1 - k); }
+  hitLight.position.set(IMPACT0.x + 0.5, IMPACT0.y + 0.2, IMPACT0.z + 0.5); hitLight.intensity = dt >= 0 ? 5 * Math.exp(-dt * 9) : 0;
+  fireLights.forEach((l, i) => { l.intensity = 6 + 2.5 * Math.sin(t * 13 + i * 2) * Math.sin(t * 7.3 + i); });
+  bulbMat.color.setScalar(Math.sin(t * 40) * Math.sin(t * 9.7) > 0.1 ? 1.4 : 0.15);
+}
+
+/* ───────────── camera: five shots ───────────── */
+const camP = new V3(), camL = new V3(), _c1 = new V3(), _c2 = new V3();
+function shot(t, tau) {
+  let fov = 50, u;
+  if (t < T_LINE) {                 // 1 · hero line-up: low, slow crane up and push in on all five
+    u = ease(t / T_LINE); camP.set(lerp(0.6, -0.25, u), lerp(0.5, 1.02, u), lerp(3.0, 3.9, u)); camL.set(0, lerp(1.18, 1.38, u), 8.7); fov = lerp(57, 53, u);
+  } else if (t < T_MASK) {          // 2 · close-up on the mask: slow push into the eyes
+    u = (t - T_LINE) / (T_MASK - T_LINE); const e = ease(u);
+    camP.set(IMPACT.x + lerp(0.32, 0.1, e), IMPACT.y + lerp(-0.2, -0.07, e), IMPACT.z + lerp(1.3, 0.72, e)); camL.set(IMPACT.x, IMPACT.y + 0.03, IMPACT.z - 0.05); fov = lerp(36, 32, u);
+  } else if (t < T_CHARGE) {        // 3 · low-angle charge: camera at ankle height, heroes closing on it
+    u = (t - T_MASK) / (T_CHARGE - T_MASK); const lead = heroes[0].root.position;
+    camP.set(lerp(-0.7, 0.35, u), lerp(0.3, 0.42, u), lead.z - lerp(6.6, 3.3, u)); camL.set(lerp(-0.1, 0.1, u), lerp(1.3, 1.45, u), lead.z + 0.6); fov = 58;
+  } else if (t < T_SHIELD) {        // 4 · beam hits the shield: low beside the beam, tilting up for the leap overhead
+    u = (t - T_CHARGE) / (T_SHIELD - T_CHARGE); const a = heroes[1].root.position, up = bump(6.5, 6.85, 7.05, 7.4, t);
+    camP.set(lerp(-1.3, -1.1, u), 0.45, lerp(-6.4, -6.15, u)); camL.set(a.x + 0.05, 1.22 + 0.6 * up, a.z - 0.3); fov = 58;
+  } else {                          // 5 · impact: track beside the leader, land on fist and mask together
+    const h = heroes[0], k = smooth(T_SHIELD, 8.08, tau), f = smooth(7.6, 8.05, tau);
+    camP.set(lerp(2.6, 2.85, k), lerp(1.15, 1.35, k), lerp(-6.3, -8.15, k));
+    if (h.B.Spine2) wp(h.B.Spine2, _c1); else { _c1.copy(h.root.position); _c1.y += 1.35; }
+    _c2.copy(_c1).lerp(IMPACT, 0.5); camL.copy(_c1).lerp(_c2, f);
+    fov = 50 - (t >= T_HIT ? 5 * Math.exp(-(t - T_HIT) * 2.2) : 0);
+  }
+  return fov;
+}
+
+/* ───────────── frame ───────────── */
+const capEl = document.getElementById('cap'), titleEl = document.getElementById('title'), titleIn = titleEl.querySelector('.in'), loadEl = document.getElementById('load');
+let t0 = 0;
+function frame(now) {
+  requestAnimationFrame(frame);
+  if (!ready) return;
+  const t = FIXED_T !== null ? FIXED_T : ((now - t0) / 1000) % DUR;
+  const inScene = t < T_END;
+  scene.visible = inScene;
+
+  if (inScene) {
+    const tau = warp(t);
+    updateVillain(tau, t);
+    heroes.forEach((c, i) => updateHero(c, i, tau, t));
+
+    camera.fov = shot(t, tau); camera.position.copy(camP); camera.lookAt(camL);
+    // shake: a tremor in the charge, a kick when the beam lands, one hard jolt on the punch
+    let sh = 0.003;
+    if (t >= T_MASK && t < T_CHARGE) sh += 0.012;
+    if (t >= T_BLOCK && t < T_SHIELD) sh += 0.006 + 0.03 * Math.exp(-(t - T_BLOCK) * 5);
+    if (t >= T_HIT) sh += 0.08 * Math.exp(-(t - T_HIT) * 7);
+    camera.position.x += (Math.sin(t * 37.1) + Math.sin(t * 59.3 + 1.3)) * sh * 0.5;
+    camera.position.y += (Math.sin(t * 43.7 + 2.1) + Math.sin(t * 71.9)) * sh * 0.5;
+    camera.rotation.z += Math.sin(t * 29.3 + 0.7) * sh * 0.25;
+    camera.updateProjectionMatrix(); camera.updateMatrixWorld(true);
+    camLight.position.copy(camera.position); camLight.target.position.copy(camL);
+    updateFx(tau, t);
+
+    sky.position.copy(camera.position); sky.material.uniforms.uTime.value = t;
+    const px = renderer.domElement.height / (2 * Math.tan(camera.fov * Math.PI / 360));
+    for (const m of particleMats) { m.uniforms.uTime.value = m.userData.warp ? tau : t; m.uniforms.uPx.value = px; }
+  }
+
+  // grade, flash, fades. The flash is a brief lift (under a third of full white, ~0.09 s): it never covers anyone.
+  const u = finalPass.uniforms;
+  u.uTime.value = t;
+  u.uFade.value = inScene ? smooth(0.0, 0.4, t) * (1 - smooth(T_END - 0.14, T_END, t)) : 0;
+  u.uFlash.value = inScene ? 0.28 * Math.max(0, 1 - Math.abs(t - T_HIT - 0.02) / 0.07) + 0.1 * Math.max(0, 1 - Math.abs(t - T_BLOCK) / 0.05) : 0;
+  composer.render();
+
+  // overlays
+  let cap = '', co = 0;
+  if (t > 0.4 && t < 2.15) { cap = 'Five still stand'; co = smooth(0.4, 0.75, t) * (1 - smooth(1.9, 2.15, t)); }
+  else if (t > 2.5 && t < 3.8) { cap = 'One shadow remains'; co = smooth(2.5, 2.85, t) * (1 - smooth(3.55, 3.8, t)); }
+  if (capEl.textContent !== cap) capEl.textContent = cap;
+  capEl.style.opacity = co.toFixed(3);
+  const to = smooth(T_END + 0.05, T_END + 0.5, t) * (1 - smooth(11.45, 11.9, t));
+  titleEl.style.opacity = to.toFixed(3);
+  if (to > 0) { const k = sat((t - T_END) / 2.8), e = 1 - Math.pow(1 - k, 3); titleIn.style.setProperty('--s', (1.12 - 0.12 * e).toFixed(4)); titleIn.style.setProperty('--ls', (0.12 - 0.07 * e).toFixed(4) + 'em'); }
+  window.__frames = (window.__frames || 0) + 1;
+}
+
+build().then(() => { loadEl.style.display = 'none'; t0 = performance.now(); }).catch(e => { loadEl.innerHTML = 'Could not load the 3D models.<br>Check your internet connection and reload.'; console.error(e); });
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
