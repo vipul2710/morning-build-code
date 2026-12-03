@@ -1,0 +1,20 @@
+Goal: a photoreal-looking 12-second shot of a cursed, carved wooden jungle board game coming alive, made ONLY with code: write one Python script, board.py, that drives Blender. No downloaded models, textures, HDRIs or images; everything procedural or built from code. Blender 5.3 is at "C:\Program Files\Blender Foundation\Blender 5.3\blender.exe". This laptop has NO dedicated GPU (Intel i7-1255U), so use EEVEE (Blender 5.x, raytracing on if it works) and keep render times sane.
+
+It is our OWN original design, inspired by the idea of a cursed jungle board game from adventure films: no film's name, logo, exact board layout, or quoted riddles on screen. Write our own short riddle.
+
+Usage: `blender -b --python board.py -- --stills` renders 4 portrait stills (1080x1920) to ./stills/; `-- --anim` renders 360 frames (12 s, 30 fps) to ./frames/; support `--res N` (percent) and `--samples N`.
+
+Scene:
+- A dusty attic table at night. A rectangular carved wooden game box lies open: dark hardwood with deep procedural grain, carved relief borders of leaves, vines and animals (elephants, monkeys, crocodiles) modelled from code (displacement or real geometry), worn brass corner fittings, a central round glass dome over a dark well, two curving track paths of square spaces, four small carved animal pawns, and two ivory dice.
+- Light: warm flickering candle on the table, cold blue moonlight from a window behind, visible dust motes and light shafts (volumetrics if affordable). Make frame 0 BRIGHT and readable at phone-thumbnail size: the board large and clearly lit, not a dark frame.
+- Look: macro lens feel, shallow depth of field, AgX view, motion blur, subtle camera handheld drift.
+
+The 12 s move:
+- 0-2.5 s: slow push-in on the lit board (bright, clear; this is frame 0).
+- 2.5-5 s: the two ivory dice tumble across the board (rigid body physics or keyframed tumble that looks physical), land.
+- 5-7.5 s: green glowing text rises and sharpens inside the glass dome: our own riddle, e.g. "ROLL AGAIN IF YOU DARE / THE JUNGLE IS ALREADY THERE" (use Blender text objects).
+- 7.5-11 s: the curse: thick green vines with leaves burst out of the dome and grow across the board and table (curves growing via bevel/build animation or geometry nodes), leaves and dust spray, the candle flame bends; camera shakes slightly on each burst.
+- 11-12 s: hold on the overgrown board, leaves drifting down.
+Stills: 1) the bright board push-in; 2) dice mid-tumble; 3) green riddle glowing in the dome; 4) vines bursting out.
+
+Run it yourself with --stills, look at the images, fix anything broken (floating parts, intersecting geometry, dark or washed-out frames, unreadable text), and report the render time per still. Do not run --anim.

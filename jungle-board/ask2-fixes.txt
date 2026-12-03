@@ -1,0 +1,10 @@
+Improve board.py in this folder (round 2). Keep everything that works (bright frame 0, the riddle text and glowing well, layout, flags). Code only: no downloaded assets. Same Blender 5.3, EEVEE, no GPU. Fix these, in order of importance, then re-render the 4 stills with --stills, look at them, and fix again if needed. Do not run --anim.
+
+1. Wood realism: the board looks like shiny plastic laminate. Make it old, dark, hand-carved hardwood: deeper and less regular grain (mix several noise scales, some knots), much lower and uneven gloss (worn wax, matte in the grooves), darkened grime in the carved recesses and edges, worn lighter edges where hands touch, small scratches and dents, slight colour variation between planks.
+2. Dice: they have no pips. Give them real ivory dice: rounded corners, recessed dark pips (1-6 correct layout), slightly yellowed ivory with subtle subsurface, small chips. Make the tumble longer and more physical (about 1.2 s, two or three bounces, the dice can touch each other), and make sure the top faces read clearly when they land.
+3. The curse must BURST: vines are thin and few. Make many thick, twisting vines (bark-like, with nodes, tapering), erupting fast from the well and spilling over the board edges onto the table, with large, varied leaves (some torn, darker undersides, slight translucency), flying leaves and wood splinters/dust on the burst. By the last second the frame should feel overgrown and alive, not like a few tentacles.
+4. Pawns: about twice as big and more detailed (carved animal figures: elephant, rhino, monkey, crocodile), so they read in the push-in.
+5. Atmosphere: visible light shafts from the window through dust, a little more candle glow on the board, the candle flame flicker. Keep frame 0 bright and readable at thumbnail size.
+6. Brass: corner fittings warm worn brass (not green), with darker patina in the crevices.
+
+Report what changed and the render time per still.
