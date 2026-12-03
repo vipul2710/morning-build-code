@@ -20,8 +20,8 @@ blender -b --python swing.py -- --anim        # 360 frames (12 s, 30 fps) -> ./s
 Faster options we used: `--res 67` (720x1280) and `--samples 8`. Join the frames into a video with any editor or ffmpeg.
 
 ## Real numbers from our build
-- Claude worked about 2 hours on the two scripts (city about 74 min, hero about 42 min).
-- The 12 s render took about 75 minutes on our laptop at 720x1280.
+- Claude's first pass on the city script took about 74 minutes (logged); the hero script was added in a later pass.
+- The 12 s render took about 72 minutes on our laptop (no graphics card), over 3 resumed runs.
 - The ask says no white teardrop eyes; we changed the eyes later in a code edit (our own choice). Everything else is as Claude wrote it.
 
 Inspired by Spider-Man: our own fan-made hero, not from any game or film. Not affiliated with Marvel, Sony or Insomniac.
